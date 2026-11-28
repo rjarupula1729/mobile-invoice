@@ -365,6 +365,11 @@ input:focus, select:focus {
   flex-direction: row;
   flex-wrap: wrap;
   gap: 6px;
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
+  padding: 6px 0 calc(6px + env(safe-area-inset-bottom));
+  z-index: 10;
 }
 
 .actions .btn {
