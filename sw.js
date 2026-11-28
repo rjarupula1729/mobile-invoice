@@ -1,4 +1,4 @@
-const CACHE = 'mobile-invoice-v1.0';
+const CACHE = 'mobile-invoice-v1.1';
 const ASSETS = [
   './',
   './index.html',

@@ -3,6 +3,8 @@
 const APP_VERSION = 'v1.0';
 const LICENSE_ENABLED = false; // flip to false + push to disable the activation lock
 
+
+
 const $ = (id) => document.getElementById(id);
 
 const VEGETABLES = [
@@ -16,7 +18,7 @@ const VEGETABLES = [
 const LS = {
   settings: 'ci_settings', draft: 'ci_draft', counter: 'ci_counter',
   customVeg: 'ci_custom_veg', sales: 'ci_sales', rates: 'ci_rates',
-  license: 'ci_license', hiddenVeg: 'ci_hidden_veg'
+  license: 'ci_license', hiddenVeg: 'ci_hidden_veg', auth: 'ci_auth'
 };
 
 let settings = { shopName: '', shopAddress: '', shopPhone: '', currency: 'Rs' };
@@ -659,19 +661,6 @@ function renderToday() {
   const t = sales.filter(s => s.iso === todayIso());
   $('todayCount').textContent = t.length + (t.length === 1 ? ' bill' : ' bills');
   $('todayTotal').textContent = t.length ? money(t.reduce((s, b) => s + b.total, 0)) : '';
-  const list = $('soldToday');
-  list.innerHTML = '';
-  todayItemSummary().forEach(s => {
-    const row = document.createElement('div');
-    row.className = 'sold-row';
-    const n = document.createElement('span'); n.textContent = s.name;
-    const q = document.createElement('span'); q.className = 'q';
-    q.textContent = (Math.round(s.qty * 100) / 100) + ' ' + s.unit;
-    const a = document.createElement('span'); a.className = 'a';
-    a.textContent = money(s.amt);
-    row.append(n, q, a);
-    list.appendChild(row);
-  });
 
   const bl = $('billsToday');
   bl.innerHTML = '';
@@ -1185,10 +1174,27 @@ async function activate() {
   }
 }
 
+/* ---------- first-run welcome (guest) ---------- */
+
+let authWired = false;
+
+function showAuth() {
+  $('authScreen').classList.remove('hidden');
+  if (authWired) return;
+  authWired = true;
+  $('guestBtn').addEventListener('click', () => {
+    localStorage.setItem(LS.auth, 'guest');
+    $('authScreen').classList.add('hidden');
+    init();
+  });
+}
+
 /* ---------- init ---------- */
 
 async function init() {
+  if (!localStorage.getItem(LS.auth)) { showAuth(); return; }
   if (LICENSE_ENABLED && localStorage.getItem(LS.license) !== 'ok') {
+    $('lockScreen').classList.remove('hidden');
     $('activateBtn').addEventListener('click', activate);
     $('licenseKey').addEventListener('keydown', e => { if (e.key === 'Enter') activate(); });
     return; // stay on lock screen until activated

@@ -20,7 +20,7 @@
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
     </button>
     <div id="profileMenu" class="profile-menu hidden">
-      <div class="pm-name">Guest <span class="pm-shop" id="pmShop"></span></div>
+      <div class="pm-name"><span id="pmUser">Guest</span> <span class="pm-shop" id="pmShop"></span></div>
       <details class="pm-details">
         <summary>Shop details</summary>
         <div class="pm-fields">
@@ -51,8 +51,7 @@
         <summary>Today's sales <span id="todayCount" class="muted"></span> <span id="todayTotal"></span></summary>
         <div class="pm-fields">
           <details class="sales-details">
-            <summary>Items &amp; bills</summary>
-            <div id="soldToday" class="sold-list"></div>
+            <summary>Bills</summary>
             <div id="billsToday" class="bills-list"></div>
           </details>
           <div class="btn-row">
@@ -191,8 +190,17 @@
     </div>
   </div>
 
+  <!-- First run: guest welcome -->
+  <div id="authScreen" class="lock-screen hidden">
+    <div class="lock-card">
+      <div class="lock-app">🥬 Mobile Invoice</div>
+      <div class="lock-sub">Vegetable billing, made simple</div>
+      <button id="guestBtn" class="btn btn-primary btn-full" type="button">Continue as Guest</button>
+    </div>
+  </div>
+
   <!-- Activation lock -->
-  <div id="lockScreen" class="lock-screen">
+  <div id="lockScreen" class="lock-screen hidden">
     <div class="lock-card">
       <div class="lock-app">🥬 Mobile Invoice</div>
       <div class="lock-sub">Enter access key to activate</div>
