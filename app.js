@@ -595,6 +595,8 @@ function renderToday() {
     row.append(n, tm, a, rm);
     bl.appendChild(row);
   });
+
+  renderCustomers();
 }
 
 // rebuild invoice-shaped data from a saved sale so it can be previewed/shared
@@ -620,6 +622,68 @@ function deleteBill(b) {
   saveSales();
   renderToday();
   setStatus('Bill #' + b.no + ' deleted.', 'ok');
+}
+
+// cumulative per-customer totals across stored sales (~90 days)
+function customerSummary() {
+  const agg = {};
+  sales.forEach(b => {
+    const name = (b.cust || '').trim();
+    if (!name) return;
+    const k = name.toLowerCase();
+    if (!agg[k]) agg[k] = { name, bills: 0, total: 0, items: {}, last: '' };
+    const a = agg[k];
+    a.bills++;
+    a.total += b.total;
+    if (b.iso > a.last) a.last = b.iso;
+    b.items.forEach(it => {
+      const ik = it.name.toLowerCase() + '|' + it.unit;
+      if (!a.items[ik]) a.items[ik] = { name: it.name, unit: it.unit, qty: 0, amt: 0 };
+      a.items[ik].qty += it.qty;
+      a.items[ik].amt += it.qty * it.rate;
+    });
+  });
+  return Object.values(agg).sort((x, y) => y.total - x.total);
+}
+
+function renderCustomers() {
+  const list = $('custList');
+  list.innerHTML = '';
+  const cs = customerSummary();
+  $('custEmpty').classList.toggle('hidden', cs.length > 0);
+  $('custSummary').textContent = cs.length ? '— ' + cs.length : '';
+  cs.forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'cust-row';
+    const n = document.createElement('span');
+    n.textContent = c.name;
+    const meta = document.createElement('span');
+    meta.className = 't';
+    meta.textContent = c.bills + ' bills · ' + fmtDate(c.last);
+    const a = document.createElement('span');
+    a.className = 'a';
+    a.textContent = money(c.total);
+    row.append(n, meta, a);
+    list.appendChild(row);
+
+    const det = document.createElement('div');
+    det.className = 'cust-detail hidden';
+    Object.values(c.items)
+      .sort((x, y) => y.amt - x.amt)
+      .forEach(it => {
+        const l = document.createElement('div');
+        l.className = 'sold-row';
+        const ln = document.createElement('span'); ln.textContent = it.name;
+        const lq = document.createElement('span'); lq.className = 'q';
+        lq.textContent = (Math.round(it.qty * 100) / 100) + ' ' + it.unit;
+        const la = document.createElement('span'); la.className = 'a';
+        la.textContent = money(it.amt);
+        l.append(ln, lq, la);
+        det.appendChild(l);
+      });
+    row.addEventListener('click', () => det.classList.toggle('hidden'));
+    list.appendChild(det);
+  });
 }
 
 function clearToday() {

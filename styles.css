@@ -418,6 +418,26 @@ input:focus, select:focus {
 .bill-row .t { color: var(--muted); font-size: 12px; }
 .bill-row .a { font-weight: 500; }
 
+/* ---------- customers summary ---------- */
+
+.cust-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cust-row .t { color: var(--muted); font-size: 11px; }
+.cust-row .a { font-weight: 600; }
+
+.cust-detail {
+  padding: 0 0 3px 10px;
+  border-bottom: 1px dashed var(--border);
+}
+
 .neg { color: var(--danger); font-weight: 700; }
 
 /* ---------- review modal ---------- */
