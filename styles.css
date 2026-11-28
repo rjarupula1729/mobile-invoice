@@ -78,7 +78,7 @@ html, body {
   border-radius: 10px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, .12);
   padding: 10px 12px;
-  width: 250px;
+  width: min(300px, calc(100vw - 16px));
   max-height: 75vh;
   overflow-y: auto;
   color: var(--text);
@@ -123,6 +123,79 @@ html, body {
 #invoiceNo { max-width: 72px; }
 
 #todayTotal { font-weight: 700; color: var(--green-dark); }
+
+/* ---------- my prices editor ---------- */
+
+.rate-list { max-height: 150px; overflow-y: auto; }
+.rate-row {
+  display: grid;
+  grid-template-columns: 1fr 46px 54px auto;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 11px;
+}
+.rate-row:last-child { border-bottom: none; }
+.rate-row .rn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rate-row input, .rate-row select { padding: 2px 4px; font-size: 11px; }
+.rate-add {
+  display: grid;
+  grid-template-columns: 1fr 46px 54px auto;
+  gap: 4px;
+  margin-top: 4px;
+}
+.rate-add input, .rate-add select { padding: 3px 4px; font-size: 11px; }
+.rate-add .btn { padding: 4px 10px; font-size: 12px; }
+
+/* custom item dropdown — scrollable, ~5 rows visible */
+.rate-drop { position: relative; }
+#rateDropBtn {
+  position: relative;
+  width: 100%;
+  text-align: left;
+  padding: 3px 18px 3px 4px;
+  font-size: 11px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+#rateDropBtn.ph { color: var(--muted); }
+#rateDropBtn::after {
+  content: '▾';
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font-size: 10px;
+}
+#rateDropBtn.open::after { content: '▴'; }
+.rate-drop-list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  z-index: 6;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  max-height: 110px; /* ~5 rows */
+  overflow-y: auto;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, .14);
+}
+.rate-drop-list div {
+  padding: 5px 6px;
+  font-size: 11px;
+  border-bottom: 1px dashed var(--border);
+  cursor: pointer;
+}
+.rate-drop-list div:last-child { border-bottom: none; }
+.rate-drop-list div:active { background: #eef7f0; }
 
 .toast {
   position: fixed;
@@ -354,6 +427,25 @@ input:focus, select:focus {
 }
 
 .totals-row input { width: 90px; text-align: right; padding: 2px 6px; font-size: 12px; }
+.totals-row input[type="checkbox"] { width: auto; }
+.due-amt { color: var(--danger); font-weight: 600; }
+
+.trust-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 5px; vertical-align: 1px; }
+.trust-dot.good { background: var(--green); }
+.trust-dot.warn { background: #e67e22; }
+.trust-dot.risk { background: var(--danger); }
+.trust-row { font-size: 11px; }
+
+/* ---------- trust colours (dots + analysis page) ---------- */
+
+.t-good { color: var(--green); }
+.t-warn { color: #e67e22; }
+.t-risk { color: var(--danger); font-weight: 600; }
+
+/* analysis table on the A4 receipt page */
+#analysisPage table { font-size: 10.5px; }
+#analysisPage th { border-bottom: 1px solid #bbb; }
+#analysisPage td { border-bottom: 1px dotted #ddd; }
 
 .totals-row.grand {
   font-size: 15px;

@@ -44,7 +44,8 @@ function saveAll() {
     custName: $('custName').value,
     custPhone: $('custPhone').value,
     discount: $('discount').value,
-    cash: $('cashIn').value
+    cash: $('cashIn').value,
+    credit: $('udhaar').checked
   }));
 }
 
@@ -74,6 +75,7 @@ function loadAll() {
       $('custPhone').value = d.custPhone || '';
       $('discount').value = d.discount || '';
       $('cashIn').value = d.cash || '';
+      $('udhaar').checked = !!d.credit;
     }
   } catch (e) {}
 }
@@ -317,7 +319,8 @@ function invoiceData() {
     items,
     discount: num($('discount').value),
     cash: num($('cashIn').value),
-    subtotal: items.reduce((s, it) => s + it.qty * it.rate, 0)
+    subtotal: items.reduce((s, it) => s + it.qty * it.rate, 0),
+    credit: $('udhaar').checked
   };
 }
 
@@ -407,6 +410,11 @@ function buildPdf(d) {
       text(pdfMoney(d.cash - total), W - M, y, { align: 'right' });
       y += 5;
     }
+    if (d.credit) {
+      font('bold', 10);
+      text('UDHAAR — pay later', M, y);
+      y += 5;
+    }
     rule();
 
     font('normal', 9.5);
@@ -457,6 +465,7 @@ function showReview(d) {
     h += '<div class="r-row"><span>Cash</span><span>' + esc(money(d.cash)) + '</span></div>';
     h += '<div class="r-row"><span>Balance</span><span>' + esc(money(d.cash - total)) + '</span></div>';
   }
+  if (d.credit) h += '<div class="r-row r-total"><span>UDHAAR</span><span>pay later</span></div>';
   h += '<div class="r-dash"></div><div class="r-thanks">Thank you! Visit again.</div>';
 
   $('receiptPreview').innerHTML = h;
@@ -579,7 +588,9 @@ function archiveCurrent() {
     subtotal: d.subtotal,
     discount: d.discount,
     cash: d.cash,
-    total: Math.max(0, d.subtotal - d.discount)
+    total: Math.max(0, d.subtotal - d.discount),
+    credit: !!d.credit,
+    settled: false
   });
   rememberRates(d.items);
   billRecorded = true;
@@ -592,7 +603,7 @@ function archiveCurrent() {
 // then the next Billing click is a new invoice, not a re-confirm
 function billChanged(d, b) {
   return d.no !== b.no || d.custName !== b.custName || d.custPhone !== b.custPhone ||
-    d.discount !== b.discount || d.cash !== b.cash ||
+    d.discount !== b.discount || d.cash !== b.cash || d.credit !== !!b.credit ||
     d.items.length !== b.items.length ||
     d.items.some((it, i) => {
       const o = b.items[i];
@@ -613,7 +624,8 @@ function updateSale(b, d) {
     cust: d.custName, phone: d.custPhone,
     items: d.items.map(it => ({ name: it.name, qty: it.qty, unit: it.unit, rate: it.rate })),
     subtotal: d.subtotal, discount: d.discount, cash: d.cash,
-    total: Math.max(0, d.subtotal - d.discount)
+    total: Math.max(0, d.subtotal - d.discount),
+    credit: !!d.credit, settled: d.credit ? !!b.settled : false
   });
   rememberRates(d.items);
   saveSales();
@@ -623,6 +635,7 @@ function updateSale(b, d) {
 function confirmBill() {
   if (!items.length) { toast('Add at least one item to the bill first.'); return; }
   let d = invoiceData();
+  if (d.credit && !d.custName) { toast('Udhaar bills need a customer name.'); return; }
   const edited = !!editingSale;
   if (edited) {
     updateSale(editingSale, d);
@@ -669,11 +682,12 @@ function renderToday() {
     row.className = 'bill-row';
     const n = document.createElement('span');
     n.textContent = '#' + b.no + (b.cust ? ' · ' + b.cust : '');
+    if (b.credit && !b.settled) n.innerHTML += ' <span class="due-amt">due</span>';
     const tm = document.createElement('span');
     tm.className = 't';
     tm.textContent = b.time;
     const a = document.createElement('span');
-    a.className = 'a';
+    a.className = 'a' + (b.credit && !b.settled ? ' due-amt' : '');
     a.textContent = money(b.total);
     const sh = document.createElement('button');
     sh.className = 'remove-btn share-btn';
@@ -692,14 +706,158 @@ function renderToday() {
     rm.type = 'button';
     rm.textContent = '×';
     rm.title = 'Delete bill #' + b.no;
-    rm.addEventListener('click', e => { e.stopPropagation(); deleteBill(b); });
+    rm.addEventListener('click', e => { e.stopPropagation(); deleteBill(b, rm); });
     row.addEventListener('click', () => showReview(saleToInvoiceData(b)));
     row.append(n, tm, a, sh, ed, rm);
     bl.appendChild(row);
   });
 
   renderCustomers();
+  renderRateEditor();
   renderHistSummary();
+}
+
+/* ---------- my prices editor — manual rate card control ---------- */
+
+const RATE_UNITS = ['kg', 'g', 'pcs', 'dozen', 'bunch', 'litre'];
+
+function persistRates() {
+  localStorage.setItem(LS.rates, JSON.stringify(vegRates));
+}
+
+function renderRateEditor() {
+  const el = $('rateList');
+  // dropdown = quick-pick items that don't have a price yet
+  const list = $('rateDropList');
+  list.innerHTML = '';
+  const unpriced = allVeg().filter(v => !vegRates[v.toLowerCase()]);
+  unpriced.forEach(v => {
+    const d = document.createElement('div');
+    d.textContent = v;
+    d.addEventListener('click', () => {
+      const b = $('rateDropBtn');
+      b.dataset.val = v;
+      b.textContent = v;
+      b.classList.remove('ph', 'open');
+      list.classList.add('hidden');
+      $('rateNew').focus();
+    });
+    list.appendChild(d);
+  });
+  if (!unpriced.length) list.innerHTML = '<div class="muted">All items priced</div>';
+  const entries = Object.entries(vegRates)
+    .filter(([, v]) => v.rate > 0)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  $('priceCount').textContent = entries.length ? '· ' + entries.length + ' items' : '';
+  el.innerHTML = '';
+  if (!entries.length) {
+    el.innerHTML = '<div class="muted small center">No prices saved yet — add below.</div>';
+    return;
+  }
+  entries.forEach(([k, v]) => {
+    const row = document.createElement('div');
+    row.className = 'rate-row';
+    const nm = document.createElement('span');
+    nm.className = 'rn';
+    nm.textContent = k;
+    const ri = document.createElement('input');
+    ri.type = 'number';
+    ri.inputMode = 'decimal';
+    ri.min = '0';
+    ri.step = 'any';
+    ri.value = v.rate;
+    const ru = document.createElement('select');
+    RATE_UNITS.forEach(u => {
+      const o = document.createElement('option');
+      o.value = o.textContent = u;
+      if (u === v.unit) o.selected = true;
+      ru.appendChild(o);
+    });
+    const save = () => {
+      const val = num(ri.value);
+      if (val > 0) { vegRates[k] = { rate: val, unit: ru.value }; persistRates(); }
+      else ri.value = v.rate;
+    };
+    ri.addEventListener('change', save);
+    ru.addEventListener('change', save);
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'remove-btn';
+    rm.textContent = '×';
+    rm.title = 'Remove ' + k + ' price';
+    rm.addEventListener('click', () => {
+      delete vegRates[k];
+      persistRates();
+      renderRateEditor();
+    });
+    row.append(nm, ri, ru, rm);
+    el.appendChild(row);
+  });
+}
+
+function addRate() {
+  const b = $('rateDropBtn');
+  const name = b.dataset.val || '';
+  const r = num($('rateNew').value);
+  if (!name) { toast('Pick an item from the list.'); return; }
+  if (!(r > 0)) { toast('Enter a rate.'); return; }
+  vegRates[name.toLowerCase()] = { rate: r, unit: $('rateUnit').value };
+  persistRates();
+  delete b.dataset.val;
+  b.textContent = 'Pick item…';
+  b.classList.add('ph');
+  $('rateNew').value = '';
+  renderRateEditor();
+  toast(name + ' — ' + money(r) + '/' + $('rateUnit').value + ' saved.');
+}
+
+// A4-style customer analysis page — full-width table like the invoice preview
+function showAnalysis() {
+  const all = sales.slice().sort((a, b) =>
+    b.iso === a.iso ? String(b.time || '').localeCompare(a.time || '') : b.iso.localeCompare(a.iso));
+  if (!all.length) { toast('No bills recorded yet.'); return; }
+  const CAP = 300;
+  const shown = all.slice(0, CAP);
+  const refDate = $('invoiceDate').value || todayIso();
+
+  let h = '<div class="r-shop">' + esc(settings.shopName || 'Vegetable Shop') + '</div>';
+  h += '<div class="r-sub">CUSTOMER / UDHAR ANALYSIS</div>';
+  h += '<div class="r-sub">generated ' + esc(fmtDate(todayIso())) + '</div>';
+  h += '<div class="r-dash"></div>';
+  h += '<table><tr><th>Date</th><th>Customer</th><th class="r">Amt</th>'
+    + '<th>Udhaar</th><th>Cleared</th><th class="r">Days</th></tr>';
+  shown.forEach(b => {
+    let cleared = '—', days = '—', cls = '';
+    if (b.credit) {
+      const end = b.settled ? (b.settledOn || b.iso) : refDate;
+      const d = Math.max(0, Math.round((new Date(end) - new Date(b.iso)) / 864e5));
+      days = d + 'd';
+      cls = d <= 2 ? 't-good' : d <= 7 ? 't-warn' : 't-risk';
+      if (b.settled) cleared = fmtDate(b.settledOn || b.iso);
+      else { cleared = 'due'; cls = 't-risk'; }
+    }
+    h += '<tr><td>' + esc(fmtDate(b.iso)) + '</td>'
+      + '<td class="c1">' + esc(b.cust || 'Walk-in') + '</td>'
+      + '<td class="r">' + esc(money(b.total)) + '</td>'
+      + '<td>' + (b.credit ? 'yes' : 'no') + '</td>'
+      + '<td>' + cleared + '</td>'
+      + '<td class="r ' + cls + '">' + days + '</td></tr>';
+  });
+  h += '</table><div class="r-dash"></div>';
+  const due = all.reduce((s, b) => s + (b.credit && !b.settled ? Math.max(0, b.total - (b.cash || 0)) : 0), 0);
+  h += '<div class="r-row r-total"><span>TOTAL SALES</span><span>'
+    + esc(money(all.reduce((s, b) => s + b.total, 0))) + '</span></div>';
+  if (due) h += '<div class="r-row r-total"><span class="due-amt">UDHAAR DUE</span><span class="due-amt">'
+    + esc(money(due)) + '</span></div>';
+  if (all.length > CAP) h += '<div class="r-sub">showing latest ' + CAP + ' of ' + all.length + ' bills</div>';
+  h += '<div class="r-thanks">repay: ≤2d fast · ≤7d slow · >7d risky</div>';
+
+  $('analysisPage').innerHTML = h;
+  $('analysisModal').classList.remove('hidden');
+}
+
+function hideAnalysis() {
+  $('analysisModal').classList.add('hidden');
 }
 
 /* ---------- sales history (month filter) ---------- */
@@ -730,7 +888,8 @@ function saleToInvoiceData(b) {
     items: b.items,
     discount: b.discount || 0,
     cash: b.cash || 0,
-    subtotal: b.subtotal
+    subtotal: b.subtotal,
+    credit: !!b.credit
   };
 }
 
@@ -742,6 +901,7 @@ function editBill(b) {
   $('custPhone').value = b.phone || '';
   $('discount').value = b.discount || '';
   $('cashIn').value = b.cash || '';
+  $('udhaar').checked = !!(b.credit && !b.settled);
   $('invoiceNo').value = b.no;
   $('invoiceDate').value = b.iso;
   billRecorded = false;
@@ -749,8 +909,30 @@ function editBill(b) {
   toast('Bill #' + b.no + ' loaded — edit items and press Bill to save.');
 }
 
-function deleteBill(b) {
-  if (!confirm('Delete bill #' + b.no + ' from today\'s sales?')) return;
+// settle all unpaid udhaar bills for one customer
+function settleDue(name) {
+  const k = name.trim().toLowerCase();
+  sales.forEach(b => {
+    if ((b.cust || '').trim().toLowerCase() === k && b.credit && !b.settled) {
+      b.settled = true;
+      // repay date = whatever the home date field says, else real today
+      b.settledOn = $('invoiceDate').value || todayIso();
+      b.cash = b.total; // paid in full — balance becomes 0
+    }
+  });
+  saveSales();
+  renderToday();
+  toast('Udhaar marked paid.');
+}
+
+// two-tap delete — native confirm() is unreliable inside PWAs
+function deleteBill(b, btn) {
+  if (btn && !btn.dataset.arm) {
+    btn.dataset.arm = '1';
+    toast('Tap × again to delete bill #' + b.no);
+    setTimeout(() => { delete btn.dataset.arm; }, 3000);
+    return;
+  }
   sales = sales.filter(s => s !== b);
   saveSales();
   renderToday();
@@ -764,10 +946,18 @@ function customerSummary() {
     const name = (b.cust || '').trim();
     if (!name) return;
     const k = name.toLowerCase();
-    if (!agg[k]) agg[k] = { name, bills: 0, total: 0, items: {}, last: '' };
+    if (!agg[k]) agg[k] = { name, bills: 0, total: 0, due: 0, creditCount: 0, repayDays: 0, items: {}, last: '' };
     const a = agg[k];
     a.bills++;
     a.total += b.total;
+    if (b.credit) {
+      a.creditCount++;
+      // days to repay — unsettled bills age to the date field's date
+      const end = b.settled ? (b.settledOn || b.iso)
+                          : ($('invoiceDate').value || todayIso());
+      a.repayDays += Math.max(0, Math.round((new Date(end) - new Date(b.iso)) / 864e5));
+      if (!b.settled) a.due += Math.max(0, b.total - (b.cash || 0));
+    }
     if (b.iso > a.last) a.last = b.iso;
     b.items.forEach(it => {
       const ik = it.name.toLowerCase() + '|' + it.unit;
@@ -777,6 +967,15 @@ function customerSummary() {
     });
   });
   return Object.values(agg).sort((x, y) => y.total - x.total);
+}
+
+// trust score from repayment speed — green ≤2d, amber ≤7d, red beyond
+function repayTrust(c) {
+  if (!c.creditCount) return null;
+  const days = Math.round(c.repayDays / c.creditCount);
+  if (days <= 2) return { cls: 'good', word: 'fast', days, tip: 'pays back fast — safe for udhaar' };
+  if (days <= 7) return { cls: 'warn', word: 'slow', days, tip: 'slow to repay — keep udhaar short' };
+  return { cls: 'risk', word: 'risky', days, tip: 'takes too long — avoid udhaar' };
 }
 
 function renderCustomers() {
@@ -790,12 +989,20 @@ function renderCustomers() {
     row.className = 'cust-row';
     const n = document.createElement('span');
     n.textContent = c.name;
+    const trust = repayTrust(c);
+    if (trust) {
+      const dot = document.createElement('span');
+      dot.className = 'trust-dot ' + trust.cls;
+      dot.title = 'Repays in ~' + trust.days + ' day' + (trust.days === 1 ? '' : 's')
+        + ' — ' + trust.tip;
+      n.appendChild(dot);
+    }
     const meta = document.createElement('span');
     meta.className = 't';
     meta.textContent = c.bills + ' bills · ' + fmtDate(c.last);
     const a = document.createElement('span');
-    a.className = 'a';
-    a.textContent = money(c.total);
+    a.className = 'a' + (c.due ? ' due-amt' : '');
+    a.textContent = money(c.due || c.total);
     row.append(n, meta, a);
     list.appendChild(row);
 
@@ -814,15 +1021,185 @@ function renderCustomers() {
         l.append(ln, lq, la);
         det.appendChild(l);
       });
+    if (trust) {
+      const tl = document.createElement('div');
+      tl.className = 'sold-row trust-row';
+      const tn = document.createElement('span');
+      tn.innerHTML = '<span class="trust-dot ' + trust.cls + '"></span> ' +
+        '~' + trust.days + 'd to repay';
+      const tt = document.createElement('span');
+      tt.className = 'q';
+      tt.textContent = trust.tip;
+      tl.append(tn, tt);
+      det.insertBefore(tl, det.firstChild);
+    }
+    if (c.due) {
+      const dueLine = document.createElement('div');
+      dueLine.className = 'sold-row';
+      const dl = document.createElement('span');
+      dl.innerHTML = '<b class="due-amt">Udhaar due</b>';
+      const dv = document.createElement('span');
+      dv.className = 'a due-amt';
+      dv.textContent = money(c.due);
+      const set = document.createElement('button');
+      set.className = 'btn btn-secondary btn-sm';
+      set.type = 'button';
+      set.textContent = 'Mark paid';
+      set.addEventListener('click', e => { e.stopPropagation(); settleDue(c.name); });
+      dueLine.append(dl, dv, set);
+      det.insertBefore(dueLine, det.firstChild);
+    }
     row.addEventListener('click', () => det.classList.toggle('hidden'));
     list.appendChild(det);
   });
 }
 
-// consolidated customer summary PDF — all named customers, all stored sales
+// consolidated customer summary PDF — A4 analysis page: per-customer table +
+// date-wise bill ledger, same structure as the in-app analysis view
 function buildCustomerReportPdf() {
   const cs = customerSummary();
   const grand = cs.reduce((s, c) => s + c.total, 0);
+  const totalDue = cs.reduce((s, c) => s + c.due, 0);
+  const all = sales.slice().sort((a, b) =>
+    b.iso === a.iso ? String(b.time || '').localeCompare(a.time || '') : b.iso.localeCompare(a.iso));
+
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+  const W = 210, M = 14, inner = W - 2 * M;
+  const BOTTOM = 282;
+  const refDate = $('invoiceDate').value || todayIso();
+
+  let y = 20;
+  const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
+  const text = (t, x, yy, o) => doc.text(t, x, yy, o);
+  const page = h => { if (y + h > BOTTOM) { doc.addPage(); y = 18; } };
+  const rule = () => {
+    doc.setDrawColor(170); doc.setLineWidth(0.3); doc.line(M, y, W - M, y);
+    y += 5;
+  };
+  const trustColor = cls => {
+    if (cls === 'good') doc.setTextColor(27, 122, 61);
+    else if (cls === 'warn') doc.setTextColor(230, 126, 34);
+    else doc.setTextColor(192, 57, 43);
+  };
+  const black = () => doc.setTextColor(0, 0, 0);
+
+  // header
+  font('bold', 15);
+  doc.splitTextToSize(settings.shopName || 'Vegetable Shop', inner).forEach(l => {
+    text(l, W / 2, y, { align: 'center' }); y += 6;
+  });
+  font('normal', 9);
+  text('CUSTOMER / UDHAR ANALYSIS', W / 2, y, { align: 'center' }); y += 4.4;
+  text(cs.length + ' customers · generated ' + fmtDate(todayIso()), W / 2, y, { align: 'center' });
+  y += 5;
+  rule();
+
+  // per-customer table
+  font('bold', 9);
+  text('Customer', M, y);
+  text('Bills', 90, y, { align: 'right' });
+  text('Repay', 135, y, { align: 'right' });
+  text('Total', 165, y, { align: 'right' });
+  text('Due', W - M, y, { align: 'right' });
+  y += 2; rule();
+  font('normal', 9);
+  cs.forEach(c => {
+    const lines = doc.splitTextToSize(c.name, 70);
+    page(lines.length * 4.4 + 2);
+    text(lines, M, y);
+    text(String(c.bills), 90, y, { align: 'right' });
+    const t = repayTrust(c);
+    if (t) {
+      trustColor(t.cls);
+      text('~' + t.days + 'd ' + t.word, 135, y, { align: 'right' });
+      black();
+    }
+    text(pdfMoney(c.total), 165, y, { align: 'right' });
+    if (c.due) {
+      doc.setTextColor(192, 57, 43);
+      text(pdfMoney(c.due), W - M, y, { align: 'right' });
+      black();
+    }
+    y += lines.length * 4.4 + 1.6;
+  });
+  rule();
+
+  page(14);
+  font('bold', 12);
+  text('TOTAL SALES', M, y);
+  text(pdfMoney(grand), W - M, y, { align: 'right' });
+  y += 6;
+  if (totalDue) {
+    font('bold', 10);
+    doc.setTextColor(192, 57, 43);
+    text('UDHAAR DUE', M, y);
+    text(pdfMoney(totalDue), W - M, y, { align: 'right' });
+    black();
+    y += 6;
+  }
+  y += 2; rule();
+
+  // date-wise bill ledger — same columns as the analysis page
+  font('bold', 9);
+  text('BILL-WISE LEDGER', M, y); y += 5;
+  const L = { cust: 42, amt: 115, udh: 126, clr: 148, days: W - M };
+  const head = () => {
+    font('bold', 8);
+    text('Date', M, y);
+    text('Customer', L.cust, y);
+    text('Amt', L.amt, y, { align: 'right' });
+    text('Udhaar', L.udh, y);
+    text('Cleared', L.clr, y);
+    text('Days', L.days, y, { align: 'right' });
+    y += 2; rule();
+  };
+  head();
+  font('normal', 8);
+  const CAP = 500;
+  all.slice(0, CAP).forEach(b => {
+    if (y + 5 > BOTTOM) { doc.addPage(); y = 18; head(); font('normal', 8); }
+    const cn = doc.splitTextToSize(b.cust || 'Walk-in', 62)[0];
+    text(fmtDate(b.iso), M, y);
+    text(cn, L.cust, y);
+    text(pdfMoney(b.total), L.amt, y, { align: 'right' });
+    text(b.credit ? 'yes' : 'no', L.udh, y);
+    if (b.credit) {
+      const end = b.settled ? (b.settledOn || b.iso) : refDate;
+      const d = Math.max(0, Math.round((new Date(end) - new Date(b.iso)) / 864e5));
+      if (b.settled) {
+        text(fmtDate(b.settledOn || b.iso), L.clr, y);
+        trustColor(d <= 2 ? 'good' : d <= 7 ? 'warn' : 'risk');
+      } else {
+        doc.setTextColor(192, 57, 43);
+        text('due', L.clr, y);
+      }
+      text(d + 'd', L.days, y, { align: 'right' });
+      black();
+    }
+    y += 4.2;
+  });
+  if (all.length > CAP) {
+    font('normal', 8);
+    text('showing latest ' + CAP + ' of ' + all.length + ' bills', W / 2, y, { align: 'center' });
+    y += 4;
+  }
+  rule();
+
+  font('normal', 8);
+  text('repay days: <=2d fast · <=7d slow · >7d risky', W / 2, y, { align: 'center' });
+  y += 4;
+  text('Generated by Mobile Invoice ' + APP_VERSION, W / 2, y, { align: 'center' });
+
+  return { doc, fileName: 'customer-summary-' + todayIso() + '.pdf', count: cs.length };
+}
+
+/* ---------- rate card — today's prices, shareable to customer groups ---------- */
+
+function buildRateCardPdf() {
+  const entries = Object.entries(vegRates) // {name: {rate, unit}}
+    .filter(([, v]) => v.rate > 0)
+    .sort((a, b) => a[0].localeCompare(b[0]));
 
   const { jsPDF } = window.jspdf;
   const W = 80, M = 5, inner = W - 2 * M;
@@ -845,28 +1222,25 @@ function buildCustomerReportPdf() {
       text(l, W / 2, y, { align: 'center' }); y += 4.5;
     });
     font('normal', 8);
-    text('CUSTOMER SUMMARY', W / 2, y, { align: 'center' }); y += 3.6;
-    text(cs.length + ' customers · generated ' + fmtDate(todayIso()), W / 2, y, { align: 'center' });
-    y += 3.6;
+    text('TODAY\'S RATE LIST', W / 2, y, { align: 'center' }); y += 3.6;
+    text(fmtDate(todayIso()), W / 2, y, { align: 'center' }); y += 3.6;
     dash();
 
-    cs.forEach(c => {
-      font('bold', 8);
-      const lines = doc.splitTextToSize(c.name, 46);
+    font('bold', 8);
+    text('Item', M, y);
+    text('Rate', W - M, y, { align: 'right' });
+    y += 1.5;
+    dash();
+    font('normal', 8);
+    entries.forEach(([k, v]) => {
+      const name = k.charAt(0).toUpperCase() + k.slice(1);
+      const lines = doc.splitTextToSize(name, 44);
       text(lines, M, y);
-      text(pdfMoney(c.total), W - M, y, { align: 'right' });
-      y += lines.length * 3.6;
-      font('normal', 7.5);
-      text(c.bills + (c.bills === 1 ? ' bill' : ' bills') + ' · last ' + fmtDate(c.last), M + 2, y);
-      y += 4.4;
+      text(pdfMoney(v.rate) + '/' + v.unit, W - M, y, { align: 'right' });
+      y += lines.length * 3.6 + 1.2;
     });
     dash();
 
-    font('bold', 11);
-    text('TOTAL', M, y + 0.5);
-    text(pdfMoney(grand), W - M, y + 0.5, { align: 'right' });
-    y += 5;
-    dash();
     font('normal', 7.5);
     text('Generated by Mobile Invoice ' + APP_VERSION, W / 2, y, { align: 'center' });
     return y;
@@ -879,7 +1253,86 @@ function buildCustomerReportPdf() {
     orientation: height > W ? 'portrait' : 'landscape'
   });
   layout(doc, true);
-  return { doc, fileName: 'customer-summary-' + todayIso() + '.pdf', count: cs.length };
+  return { doc, fileName: 'rate-card-' + todayIso() + '.pdf', count: entries.length };
+}
+
+async function rateCard() {
+  const { doc, fileName, count } = buildRateCardPdf();
+  if (!count) { toast('No prices yet — add items with rates first.'); return; }
+  const res = await shareFile(doc.output('blob'), fileName,
+    'Today\'s rate list — ' + count + ' items', '');
+  if (res === 'shared') setStatus('Rate card shared.', 'ok');
+  else if (res === 'downloaded') setStatus('Rate card downloaded. Attach it in WhatsApp.', 'ok');
+}
+
+/* ---------- backup / restore — all app data as one JSON file ---------- */
+
+const BACKUP_VERSION = 1;
+
+function exportBackup() {
+  const data = {
+    app: 'mobile-invoice',
+    v: BACKUP_VERSION,
+    exported: new Date().toISOString(),
+    settings,
+    invoiceCounter,
+    customVeg,
+    hiddenVeg,
+    vegRates,
+    sales,
+    draft: {
+      items,
+      custName: $('custName').value,
+      custPhone: $('custPhone').value,
+      discount: $('discount').value,
+      cash: $('cashIn').value,
+      credit: $('udhaar').checked
+    }
+  };
+  const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'mobile-invoice-backup-' + todayIso() + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('Backup downloaded — keep it safe.');
+}
+
+function importBackup(ev) {
+  const f = ev.target.files && ev.target.files[0];
+  ev.target.value = ''; // allow picking the same file again
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    let d;
+    try { d = JSON.parse(r.result); } catch (e) {}
+    if (!d || d.app !== 'mobile-invoice' || !Array.isArray(d.sales)) {
+      toast('Not a valid backup file.');
+      return;
+    }
+    settings = { ...settings, ...(d.settings || {}) };
+    invoiceCounter = parseInt(d.invoiceCounter, 10) || 1;
+    customVeg = Array.isArray(d.customVeg) ? d.customVeg : [];
+    hiddenVeg = Array.isArray(d.hiddenVeg) ? d.hiddenVeg : [];
+    vegRates = d.vegRates && typeof d.vegRates === 'object' ? d.vegRates : {};
+    sales = d.sales;
+    localStorage.setItem(LS.settings, JSON.stringify(settings));
+    localStorage.setItem(LS.counter, String(invoiceCounter));
+    localStorage.setItem(LS.customVeg, JSON.stringify(customVeg));
+    localStorage.setItem(LS.hiddenVeg, JSON.stringify(hiddenVeg));
+    localStorage.setItem(LS.rates, JSON.stringify(vegRates));
+    localStorage.setItem(LS.draft, JSON.stringify(d.draft || {}));
+    openDb().then(db => new Promise((res) => {
+      const t = db.transaction(IDB.store, 'readwrite');
+      t.objectStore(IDB.store).put(JSON.parse(JSON.stringify(sales)), 'all');
+      t.oncomplete = res;
+      t.onerror = res;
+    })).finally(() => location.reload());
+  };
+  r.readAsText(f);
 }
 
 async function customerReport() {
@@ -899,6 +1352,7 @@ function clearDraft() {
   $('custPhone').value = '';
   $('discount').value = '';
   $('cashIn').value = '';
+  $('udhaar').checked = false;
   renderItems(); renderTotals(); saveAll();
   toast('Current bill items cleared.');
 }
@@ -1141,6 +1595,7 @@ function newInvoice() {
   $('custPhone').value = '';
   $('discount').value = '';
   $('cashIn').value = '';
+  $('udhaar').checked = false;
   if (skipAdvance) { skipAdvance = false; $('invoiceNo').value = String(invoiceCounter); }
   else advanceInvoice();
   renderItems(); renderTotals(); saveAll();
@@ -1230,6 +1685,16 @@ async function init() {
 
   ['custName', 'custPhone', 'discount', 'cashIn'].forEach(id =>
     $(id).addEventListener('input', () => { renderTotals(); saveAll(); }));
+  $('udhaar').addEventListener('change', () => {
+    saveAll();
+    if (!$('udhaar').checked) return;
+    // warn when the named customer is a slow payer
+    const name = $('custName').value.trim().toLowerCase();
+    if (!name) return;
+    const c = customerSummary().find(x => x.name.trim().toLowerCase() === name);
+    const t = c && repayTrust(c);
+    if (t && t.cls !== 'good') toast(c.name + ': ~' + t.days + 'd to repay — ' + t.tip);
+  });
 
   const closeDone = () => { $('doneModal').classList.add('hidden'); newInvoice(); };
   $('doneShare').addEventListener('click', () => sharePdf(lastBilled || invoiceData()));
@@ -1252,6 +1717,41 @@ async function init() {
   $('custReportBtn').addEventListener('click', customerReport);
   $('histMonth').addEventListener('change', renderHistSummary);
   $('histReportBtn').addEventListener('click', monthReport);
+  $('rateCardBtn').addEventListener('click', rateCard);
+  $('rateAddBtn').addEventListener('click', addRate);
+  $('rateNew').addEventListener('keydown', e => { if (e.key === 'Enter') addRate(); });
+  $('rateDropBtn').classList.add('ph'); // placeholder look until an item is picked
+  $('rateDropBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    const list = $('rateDropList');
+    list.classList.toggle('hidden');
+    $('rateDropBtn').classList.toggle('open', !list.classList.contains('hidden'));
+  });
+  document.addEventListener('click', e => {
+    if (!e.target.closest('#rateDrop')) {
+      $('rateDropList').classList.add('hidden');
+      $('rateDropBtn').classList.remove('open');
+    }
+  });
+  $('ledgerBtn').addEventListener('click', showAnalysis);
+  $('analysisClose').addEventListener('click', hideAnalysis);
+  $('analysisModal').addEventListener('click', e => { if (e.target === $('analysisModal')) hideAnalysis(); });
+  $('analysisShare').addEventListener('click', customerReport);
+  $('analysisOpenPdf').addEventListener('click', () => {
+    const { doc, count } = buildCustomerReportPdf();
+    if (!count) { toast('No named customers yet.'); return; }
+    window.open(URL.createObjectURL(doc.output('blob')), '_blank');
+  });
+  $('backupBtn').addEventListener('click', exportBackup);
+  const rst = $('restoreBtn');
+  rst.addEventListener('click', () => {
+    // two-tap confirm — replaces everything, so require a second tap first
+    if (rst.dataset.arm) { delete rst.dataset.arm; rst.textContent = 'Restore backup'; $('restoreFile').click(); return; }
+    rst.dataset.arm = '1';
+    rst.textContent = 'Replaces ALL data — tap again';
+    setTimeout(() => { delete rst.dataset.arm; rst.textContent = 'Restore backup'; }, 3000);
+  });
+  $('restoreFile').addEventListener('change', importBackup);
 
   $('profileBtn').addEventListener('click', e => {
     e.stopPropagation();

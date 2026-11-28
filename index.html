@@ -46,6 +46,7 @@
         <div class="pm-fields">
           <div id="custList"></div>
           <div id="custEmpty" class="muted small center hidden">No named customers yet.</div>
+          <button id="ledgerBtn" class="btn btn-secondary" type="button">Bill ledger (A4)</button>
           <button id="custReportBtn" class="btn btn-secondary" type="button">Download summary (PDF)</button>
         </div>
       </details>
@@ -59,6 +60,25 @@
           <div class="btn-row">
             <button id="stockReportBtn" class="btn btn-secondary btn-sm" type="button">Stock summary</button>
             <button id="dayReportBtn" class="btn btn-secondary btn-sm" type="button">Day Sales</button>
+            <button id="rateCardBtn" class="btn btn-secondary btn-sm" type="button">Rate card</button>
+          </div>
+        </div>
+      </details>
+      <details class="pm-details">
+        <summary>My prices <span id="priceCount" class="muted"></span></summary>
+        <div class="pm-fields">
+          <div id="rateList" class="rate-list"></div>
+          <div class="rate-add">
+            <div id="rateDrop" class="rate-drop">
+              <button id="rateDropBtn" type="button">Pick item…</button>
+              <div id="rateDropList" class="rate-drop-list hidden"></div>
+            </div>
+            <input id="rateNew" type="number" inputmode="decimal" min="0" step="any" placeholder="Rate">
+            <select id="rateUnit">
+              <option value="kg">kg</option><option value="g">g</option><option value="pcs">pcs</option>
+              <option value="dozen">dozen</option><option value="bunch">bunch</option><option value="litre">litre</option>
+            </select>
+            <button id="rateAddBtn" class="btn btn-primary" type="button">+</button>
           </div>
         </div>
       </details>
@@ -68,6 +88,15 @@
           <input id="histMonth" type="month">
           <div id="histSummary" class="muted small"></div>
           <button id="histReportBtn" class="btn btn-secondary" type="button">Download report (PDF)</button>
+        </div>
+      </details>
+      <details class="pm-details">
+        <summary>Backup</summary>
+        <div class="pm-fields">
+          <button id="backupBtn" class="btn btn-secondary" type="button">Download backup</button>
+          <button id="restoreBtn" class="btn btn-secondary" type="button">Restore backup</button>
+          <input id="restoreFile" type="file" accept=".json,application/json" class="hidden">
+          <p class="muted small">Downloads all sales, prices &amp; settings as one file — keep it safe or move it to a new phone.</p>
         </div>
       </details>
     </div>
@@ -142,6 +171,7 @@
             <input id="cashIn" type="number" inputmode="decimal" min="0" step="any" placeholder="0">
           </div>
           <div class="totals-row hidden" id="changeRow"><span>Balance</span><span id="changeAmt">0.00</span></div>
+          <div class="totals-row"><span>Udhaar (pay later)</span><input id="udhaar" type="checkbox"></div>
         </div>
       </div>
     </section>
@@ -185,6 +215,27 @@
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
         </button>
         <button id="reviewOpenPdf" class="btn btn-ghost icon-btn" type="button" title="Open PDF" aria-label="Open PDF">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- A4 customer-analysis page -->
+  <div id="analysisModal" class="review-modal hidden">
+    <div class="review-sheet">
+      <div class="review-head">
+        <span class="review-title">Customer analysis</span>
+        <button id="analysisClose" class="review-close" type="button" aria-label="Close">×</button>
+      </div>
+      <div class="review-body">
+        <div id="analysisPage" class="receipt"></div>
+      </div>
+      <div class="review-actions">
+        <button id="analysisShare" class="btn btn-share icon-btn" type="button" title="Share" aria-label="Share">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+        </button>
+        <button id="analysisOpenPdf" class="btn btn-ghost icon-btn" type="button" title="Open PDF" aria-label="Open PDF">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         </button>
       </div>
