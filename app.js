@@ -1262,6 +1262,8 @@ async function init() {
   });
 
   if ('serviceWorker' in navigator) {
+    // fresh build took over → reload once so no stale JS/HTML mix can linger
+    navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }
