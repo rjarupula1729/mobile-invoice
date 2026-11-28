@@ -16,17 +16,22 @@ const VEGETABLES = [
 const LS = {
   settings: 'ci_settings', draft: 'ci_draft', counter: 'ci_counter',
   customVeg: 'ci_custom_veg', sales: 'ci_sales', rates: 'ci_rates',
-  license: 'ci_license'
+  license: 'ci_license', hiddenVeg: 'ci_hidden_veg'
 };
 
 let settings = { shopName: '', shopAddress: '', shopPhone: '', currency: 'Rs' };
 let items = [];
 let invoiceCounter = 1;
 let customVeg = [];
+let hiddenVeg = []; // built-in quick-pick items the user dropped
 let sales = []; // completed bills: {no, iso, time, cust, items, subtotal, discount, total}
 let billRecorded = false; // current bill already logged to today's sales
 let vegRates = {}; // last billed {rate, unit} per item name (lowercase key)
 let previewData = null; // invoice data currently shown in the review modal
+let lastBilled = null; // last confirmed bill — sharable until New Invoice
+let lastArchived = null; // snapshot of the bill as last saved to today's sales
+let editingSale = null; // sale being edited in place — Bill updates it, no new invoice
+let skipAdvance = false; // edit saved → next Done shouldn't consume an invoice number
 
 /* ---------- persistence ---------- */
 
@@ -52,11 +57,8 @@ function loadAll() {
     if (Array.isArray(cv)) customVeg = cv;
   } catch (e) {}
   try {
-    const sl = JSON.parse(localStorage.getItem(LS.sales));
-    if (Array.isArray(sl)) {
-      const cutoff = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
-      sales = sl.filter(s => s.iso >= cutoff); // keep storage small: drop >90 days
-    }
+    const hv = JSON.parse(localStorage.getItem(LS.hiddenVeg));
+    if (Array.isArray(hv)) hiddenVeg = hv;
   } catch (e) {}
   try {
     const r = JSON.parse(localStorage.getItem(LS.rates));
@@ -99,6 +101,11 @@ function fmtDate(iso) {
   return m ? m[3] + '-' + MONTHS[+m[2] - 1] + '-' + m[1] : iso;
 }
 
+function fmtMonth(ym) {
+  const m = String(ym).match(/^(\d{4})-(\d{2})/);
+  return m ? MONTHS[+m[2] - 1] + ' ' + m[1] : ym;
+}
+
 function todayIso() {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
@@ -111,6 +118,16 @@ function setStatus(msg, cls) {
   el.className = 'status center ' + (cls || 'muted');
 }
 
+// floating message that vanishes on its own — for quick warnings
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 2000);
+}
+
 /* ---------- rendering ---------- */
 
 function renderSettings() {
@@ -118,7 +135,7 @@ function renderSettings() {
   $('shopAddress').value = settings.shopAddress;
   $('shopPhone').value = settings.shopPhone;
   $('currency').value = settings.currency;
-  $('settingsSummary').textContent = settings.shopName ? '— ' + settings.shopName : '';
+  $('pmShop').textContent = settings.shopName || 'No shop name set';
 }
 
 function renderItems() {
@@ -210,12 +227,13 @@ function addItem() {
   if (!name) { setStatus('Enter an item name.', 'err'); $('itemName').focus(); return; }
   if (qty <= 0) { setStatus('Enter a quantity.', 'err'); $('itemQty').focus(); return; }
   items.push({ name, qty, unit: $('itemUnit').value, rate });
-  // auto-add new items to quick pick so they become one-tap chips
-  if (!allVeg().some(v => v.toLowerCase() === name.toLowerCase())) {
-    customVeg.push(name);
-    localStorage.setItem(LS.customVeg, JSON.stringify(customVeg));
-    buildQuickItems();
+  // remember this price — it's the day's market rate until changed
+  if (rate > 0) {
+    vegRates[name.toLowerCase()] = { rate, unit: $('itemUnit').value };
+    localStorage.setItem(LS.rates, JSON.stringify(vegRates));
   }
+  // auto-add new items to quick pick so they become one-tap chips
+  if (addVegName(name)) buildQuickItems();
   $('itemName').value = ''; $('itemQty').value = ''; $('itemRate').value = '';
   $('itemName').focus();
   renderItems(); renderTotals(); saveAll();
@@ -223,7 +241,22 @@ function addItem() {
 }
 
 function allVeg() {
-  return VEGETABLES.concat(customVeg);
+  return VEGETABLES.filter(v => !hiddenVeg.includes(v.toLowerCase())).concat(customVeg);
+}
+
+// add a name to quick pick — restores a dropped built-in or stores a custom.
+// returns true if the list changed
+function addVegName(name) {
+  const lc = name.toLowerCase();
+  if (hiddenVeg.includes(lc)) {
+    hiddenVeg = hiddenVeg.filter(h => h !== lc);
+    localStorage.setItem(LS.hiddenVeg, JSON.stringify(hiddenVeg));
+    return true;
+  }
+  if (allVeg().some(v => v.toLowerCase() === lc)) return false;
+  customVeg.push(name);
+  localStorage.setItem(LS.customVeg, JSON.stringify(customVeg));
+  return true;
 }
 
 // fill rate + unit from the last bill that sold this item
@@ -248,36 +281,24 @@ function buildQuickItems() {
       prefillRate(v);
       $('itemQty').focus();
     });
-    if (isCustom) {
-      const x = document.createElement('span');
-      x.className = 'chip-x';
-      x.textContent = '×';
-      x.title = 'Remove "' + v + '" from list';
-      x.addEventListener('click', (e) => {
-        e.stopPropagation();
+    const x = document.createElement('span');
+    x.className = 'chip-x';
+    x.textContent = '×';
+    x.title = 'Remove "' + v + '" from list';
+    x.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (isCustom) {
         customVeg = customVeg.filter(c => c.toLowerCase() !== v.toLowerCase());
         localStorage.setItem(LS.customVeg, JSON.stringify(customVeg));
-        buildQuickItems();
-      });
-      chip.appendChild(x);
-    }
+      } else {
+        hiddenVeg.push(v.toLowerCase());
+        localStorage.setItem(LS.hiddenVeg, JSON.stringify(hiddenVeg));
+      }
+      buildQuickItems();
+    });
+    chip.appendChild(x);
     wrap.appendChild(chip);
   });
-}
-
-function addVeg() {
-  const name = $('newVeg').value.trim().replace(/\s+/g, ' ');
-  if (!name) return;
-  if (allVeg().some(v => v.toLowerCase() === name.toLowerCase())) {
-    setStatus('"' + name + '" is already in the list.', 'err');
-    $('newVeg').value = '';
-    return;
-  }
-  customVeg.push(name);
-  localStorage.setItem(LS.customVeg, JSON.stringify(customVeg));
-  $('newVeg').value = '';
-  buildQuickItems();
-  setStatus('Added "' + name + '" to quick pick.', 'ok');
 }
 
 /* ---------- PDF ---------- */
@@ -300,112 +321,101 @@ function invoiceData() {
 
 function buildPdf(d) {
   const { jsPDF } = window.jspdf;
-  const W = 80, M = 5; // 80mm receipt width, 5mm margins
+  const W = 210, M = 14; // A4 width, 14mm margins
   const inner = W - 2 * M;
-  const COL = { name: 30, qty: 47, rate: 61 }; // name wrap width; qty/rate right edges (amt = W-M)
+  const BOTTOM = 282; // leave ~15mm bottom margin
+  const COL = { name: 85, qty: 140, rate: 168 }; // name wrap width; qty/rate right edges (amt = W-M)
 
-  // One layout routine, run twice: draw=false measures the exact height,
-  // draw=true renders onto a page sized to fit — nothing gets clipped.
   function layout(doc, draw) {
-    let y = 8;
+    let y = 22;
     const font = (style, size) => { doc.setFont('helvetica', style); doc.setFontSize(size); };
     const text = (t, x, yy, o) => { if (draw) doc.text(t, x, yy, o); };
-    const dash = () => {
-      if (draw) {
-        doc.setLineDashPattern([0.8, 0.8], 0);
-        doc.line(M, y, W - M, y);
-        doc.setLineDashPattern([], 0);
-      }
-      y += 3;
+    const page = h => { if (draw && y + h > BOTTOM) { doc.addPage(); y = 18; } };
+    const rule = () => {
+      if (draw) { doc.setDrawColor(170); doc.setLineWidth(0.3); doc.line(M, y, W - M, y); }
+      y += 5;
     };
 
     // header
-    font('bold', 13);
+    font('bold', 17);
     doc.splitTextToSize(d.shopName, inner).forEach(l => {
-      text(l, W / 2, y, { align: 'center' }); y += 4.5;
+      text(l, W / 2, y, { align: 'center' }); y += 7;
     });
-    font('normal', 7.5);
+    font('normal', 9.5);
     if (d.shopAddress) {
       doc.splitTextToSize(d.shopAddress, inner).forEach(l => {
-        text(l, W / 2, y, { align: 'center' }); y += 3.2;
+        text(l, W / 2, y, { align: 'center' }); y += 4.4;
       });
     }
-    if (d.shopPhone) { text('Ph: ' + d.shopPhone, W / 2, y, { align: 'center' }); y += 3.2; }
-    y += 1;
-    dash();
+    if (d.shopPhone) { text('Ph: ' + d.shopPhone, W / 2, y, { align: 'center' }); y += 4.4; }
+    y += 2;
+    rule();
 
     // meta
-    font('normal', 8);
+    font('normal', 10);
     text('Invoice: ' + d.no, M, y);
     text('Date: ' + d.date, W - M, y, { align: 'right' });
-    y += 3.6;
-    if (d.custName) { text('Customer: ' + d.custName, M, y); y += 3.6; }
-    dash();
+    y += 5;
+    if (d.custName) { text('Customer: ' + d.custName, M, y); y += 5; }
+    rule();
 
     // table header
-    font('bold', 8);
+    font('bold', 10);
     text('Item', M, y);
     text('Qty', COL.qty, y, { align: 'right' });
     text('Rate', COL.rate, y, { align: 'right' });
     text('Amt', W - M, y, { align: 'right' });
-    y += 1.5;
-    dash();
+    y += 2;
+    rule();
 
     // rows
-    font('normal', 8);
+    font('normal', 10);
     d.items.forEach(it => {
       const lines = doc.splitTextToSize(it.name, COL.name);
+      page(lines.length * 4.8 + 2);
       text(lines, M, y);
       text(it.qty + ' ' + it.unit, COL.qty, y, { align: 'right' });
       text(it.rate.toFixed(2), COL.rate, y, { align: 'right' });
       text((it.qty * it.rate).toFixed(2), W - M, y, { align: 'right' });
-      y += lines.length * 3.6 + 1.2;
+      y += lines.length * 4.8 + 2;
     });
-    dash();
+    rule();
 
     // totals
     const total = Math.max(0, d.subtotal - d.discount);
+    page(20);
     text('Subtotal', M, y);
     text(pdfMoney(d.subtotal), W - M, y, { align: 'right' });
-    y += 3.6;
+    y += 5;
     if (d.discount > 0) {
       text('Discount', M, y);
       text('- ' + pdfMoney(d.discount), W - M, y, { align: 'right' });
-      y += 3.6;
+      y += 5;
     }
-    font('bold', 11);
+    font('bold', 13);
     text('TOTAL', M, y + 0.5);
     text(pdfMoney(total), W - M, y + 0.5, { align: 'right' });
-    y += 5;
+    y += 7;
     if (d.cash > 0) {
-      font('normal', 8);
+      font('normal', 10);
       text('Cash', M, y);
       text(pdfMoney(d.cash), W - M, y, { align: 'right' });
-      y += 3.6;
+      y += 5;
       text('Balance', M, y);
       text(pdfMoney(d.cash - total), W - M, y, { align: 'right' });
-      y += 3.6;
+      y += 5;
     }
-    dash();
+    rule();
 
-    font('normal', 7.5);
+    font('normal', 9.5);
     text('Thank you! Visit again.', W / 2, y, { align: 'center' });
-    return y;
   }
 
-  const measure = new jsPDF({ unit: 'mm', format: [W, 400] });
-  const height = layout(measure, false) + 6; // + bottom margin
-  // jsPDF swaps format dims to match the declared orientation — for a short
-  // receipt (W > height) 'portrait' would flip the page to height × W and clip
-  // the right columns. Declare 'landscape' in that case so dims stay [W, H].
-  const doc = new jsPDF({
-    unit: 'mm',
-    format: [W, height],
-    orientation: height > W ? 'portrait' : 'landscape'
-  });
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
   layout(doc, true);
 
-  const fileName = 'invoice-' + d.no + '.pdf';
+  const cust = (d.custName || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const fileName = (cust ? cust + '-' : '') + 'invoice.pdf';
   return { blob: doc.output('blob'), fileName, doc };
 }
 
@@ -417,7 +427,7 @@ function esc(s) {
 }
 
 function showReview(d) {
-  if (!d.items.length) { setStatus('Add at least one item first.', 'err'); return; }
+  if (!d.items.length) { toast('Add at least one item to the bill first.'); return; }
   previewData = d;
   const total = Math.max(0, d.subtotal - d.discount);
 
@@ -456,7 +466,7 @@ function hideReview() {
 }
 
 function openPdf(d) {
-  if (!d.items.length) { setStatus('Add at least one item first.', 'err'); return; }
+  if (!d.items.length) { toast('Add at least one item to the bill first.'); return; }
   const { blob } = buildPdf(d);
   window.open(URL.createObjectURL(blob), '_blank');
 }
@@ -466,9 +476,9 @@ function openPdf(d) {
 // Web Share API when available (mobile share sheet → WhatsApp etc.);
 // otherwise download the file and open WhatsApp so it can be attached.
 // Returns 'shared' | 'downloaded' | 'abort'.
-async function shareFile(blob, fileName, shareText, waPhone) {
+async function shareFile(blob, fileName, shareText, waPhone, forceWa) {
   const file = new File([blob], fileName, { type: 'application/pdf' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  if (!forceWa && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: fileName, text: shareText });
       return 'shared';
@@ -493,19 +503,65 @@ async function shareFile(blob, fileName, shareText, waPhone) {
 }
 
 async function sharePdf(d) {
-  if (!d.items.length) { setStatus('Add at least one item first.', 'err'); return; }
+  if (!d.items.length) { toast('Add at least one item to the bill first.'); return; }
   const { blob, fileName } = buildPdf(d);
   const total = money(Math.max(0, d.subtotal - d.discount));
+  // customer contact given → target their WhatsApp chat directly (wa.me needs country code)
+  let phone = (d.custPhone || '').replace(/\D/g, '');
+  if (phone.length === 10) phone = '91' + phone;
   const res = await shareFile(blob, fileName, 'Invoice ' + d.no + ' — Total ' + total,
-    (d.custPhone || '').replace(/\D/g, ''));
+    phone, !!phone);
   if (res === 'shared') setStatus('Invoice shared.', 'ok');
   else if (res === 'downloaded') setStatus('PDF downloaded. Attach it in the WhatsApp chat that opened.', 'ok');
 }
 
-/* ---------- sales log ---------- */
+/* ---------- sales log (IndexedDB — holds years of bills, unlike 5MB localStorage) ---------- */
+
+const IDB = { name: 'ci_db', store: 'sales' };
+
+function openDb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(IDB.name, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(IDB.store);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
 
 function saveSales() {
-  localStorage.setItem(LS.sales, JSON.stringify(sales));
+  openDb().then(db => {
+    db.transaction(IDB.store, 'readwrite').objectStore(IDB.store)
+      .put(JSON.parse(JSON.stringify(sales)), 'all');
+  }).catch(() => {});
+}
+
+async function loadSales() {
+  try {
+    const db = await openDb();
+    const all = await new Promise((res, rej) => {
+      const r = db.transaction(IDB.store).objectStore(IDB.store).get('all');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    if (Array.isArray(all)) sales = all;
+  } catch (e) {}
+  // one-time migration: pick up sales left in localStorage by older versions
+  if (!sales.length) {
+    try {
+      const sl = JSON.parse(localStorage.getItem(LS.sales));
+      if (Array.isArray(sl)) { sales = sl; localStorage.removeItem(LS.sales); }
+    } catch (e) {}
+  }
+  const cutoff = new Date(Date.now() - 2 * 365 * 864e5).toISOString().slice(0, 10);
+  sales = sales.filter(s => s.iso >= cutoff); // keep ~2 years
+}
+
+// latest price per item — the day's rate memory
+function rememberRates(list) {
+  list.forEach(it => {
+    vegRates[it.name.trim().toLowerCase()] = { rate: it.rate, unit: it.unit };
+  });
+  localStorage.setItem(LS.rates, JSON.stringify(vegRates));
 }
 
 function archiveCurrent() {
@@ -523,24 +579,69 @@ function archiveCurrent() {
     cash: d.cash,
     total: Math.max(0, d.subtotal - d.discount)
   });
-  items.forEach(it => {
-    vegRates[it.name.trim().toLowerCase()] = { rate: it.rate, unit: it.unit };
-  });
-  localStorage.setItem(LS.rates, JSON.stringify(vegRates));
+  rememberRates(d.items);
   billRecorded = true;
+  lastArchived = { ...d, items: d.items.map(it => ({ ...it })) }; // snapshot for change detection
+  saveSales();
+  renderToday();
+}
+
+// true when the editor was modified after the bill was recorded —
+// then the next Billing click is a new invoice, not a re-confirm
+function billChanged(d, b) {
+  return d.no !== b.no || d.custName !== b.custName || d.custPhone !== b.custPhone ||
+    d.discount !== b.discount || d.cash !== b.cash ||
+    d.items.length !== b.items.length ||
+    d.items.some((it, i) => {
+      const o = b.items[i];
+      return it.name !== o.name || it.qty !== o.qty || it.rate !== o.rate || it.unit !== o.unit;
+    });
+}
+
+function advanceInvoice() {
+  invoiceCounter += 1;
+  localStorage.setItem(LS.counter, String(invoiceCounter));
+  $('invoiceNo').value = String(invoiceCounter);
+}
+
+// overwrite an existing sale record with the edited editor contents
+function updateSale(b, d) {
+  Object.assign(b, {
+    no: d.no,
+    cust: d.custName, phone: d.custPhone,
+    items: d.items.map(it => ({ name: it.name, qty: it.qty, unit: it.unit, rate: it.rate })),
+    subtotal: d.subtotal, discount: d.discount, cash: d.cash,
+    total: Math.max(0, d.subtotal - d.discount)
+  });
+  rememberRates(d.items);
   saveSales();
   renderToday();
 }
 
 function confirmBill() {
-  if (!items.length) { setStatus('Add at least one item first.', 'err'); return; }
-  if (billRecorded) {
-    setStatus('Bill #' + $('invoiceNo').value + ' is already saved.', 'ok');
-  } else {
-    archiveCurrent();
-    setStatus('Bill #' + $('invoiceNo').value + ' saved to today\'s sales.', 'ok');
+  if (!items.length) { toast('Add at least one item to the bill first.'); return; }
+  let d = invoiceData();
+  const edited = !!editingSale;
+  if (edited) {
+    updateSale(editingSale, d);
+    editingSale = null;
+    skipAdvance = true; // reused the bill's number — don't consume the next one
+  } else if (billRecorded && lastArchived && billChanged(d, lastArchived)) {
+    // changed after billing → treat as a new invoice (auto number) and log separately
+    if (d.no === lastArchived.no) { advanceInvoice(); d = invoiceData(); }
+    billRecorded = false;
   }
-  showReview(invoiceData());
+  if (edited) {
+    billRecorded = true;
+    lastArchived = { ...d, items: d.items.map(it => ({ ...it })) };
+  } else if (!billRecorded) {
+    archiveCurrent();
+  }
+  lastBilled = d;
+  $('doneMsg').innerHTML = 'Bill <b>#' + esc(d.no) + '</b> ' + (edited ? 'updated' : 'done') + ' — ' +
+    esc(d.custName || 'Walk-in customer') + '<br>' +
+    esc(money(Math.max(0, d.subtotal - d.discount)));
+  $('doneModal').classList.remove('hidden');
 }
 
 function todayItemSummary() {
@@ -585,6 +686,18 @@ function renderToday() {
     const a = document.createElement('span');
     a.className = 'a';
     a.textContent = money(b.total);
+    const sh = document.createElement('button');
+    sh.className = 'remove-btn share-btn';
+    sh.type = 'button';
+    sh.title = 'Share bill #' + b.no;
+    sh.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>';
+    sh.addEventListener('click', e => { e.stopPropagation(); sharePdf(saleToInvoiceData(b)); });
+    const ed = document.createElement('button');
+    ed.className = 'remove-btn edit-btn';
+    ed.type = 'button';
+    ed.textContent = '✎';
+    ed.title = 'Edit bill #' + b.no;
+    ed.addEventListener('click', e => { e.stopPropagation(); editBill(b); });
     const rm = document.createElement('button');
     rm.className = 'remove-btn';
     rm.type = 'button';
@@ -592,11 +705,27 @@ function renderToday() {
     rm.title = 'Delete bill #' + b.no;
     rm.addEventListener('click', e => { e.stopPropagation(); deleteBill(b); });
     row.addEventListener('click', () => showReview(saleToInvoiceData(b)));
-    row.append(n, tm, a, rm);
+    row.append(n, tm, a, sh, ed, rm);
     bl.appendChild(row);
   });
 
   renderCustomers();
+  renderHistSummary();
+}
+
+/* ---------- sales history (month filter) ---------- */
+
+function histBills() {
+  const m = $('histMonth').value;
+  return m ? sales.filter(b => b.iso.slice(0, 7) === m) : [];
+}
+
+function renderHistSummary() {
+  if (!$('histMonth').value) return;
+  const bills = histBills();
+  $('histSummary').textContent = bills.length
+    ? bills.length + ' bills · ' + money(bills.reduce((s, b) => s + b.total, 0))
+    : 'No sales this month.';
 }
 
 // rebuild invoice-shaped data from a saved sale so it can be previewed/shared
@@ -614,6 +743,21 @@ function saleToInvoiceData(b) {
     cash: b.cash || 0,
     subtotal: b.subtotal
   };
+}
+
+// load a saved bill back into the editor — add/return items, then Bill saves it
+function editBill(b) {
+  editingSale = b;
+  items = b.items.map(it => ({ ...it }));
+  $('custName').value = b.cust || '';
+  $('custPhone').value = b.phone || '';
+  $('discount').value = b.discount || '';
+  $('cashIn').value = b.cash || '';
+  $('invoiceNo').value = b.no;
+  $('invoiceDate').value = b.iso;
+  billRecorded = false;
+  renderItems(); renderTotals(); saveAll();
+  toast('Bill #' + b.no + ' loaded — edit items and press Bill to save.');
 }
 
 function deleteBill(b) {
@@ -651,7 +795,7 @@ function renderCustomers() {
   list.innerHTML = '';
   const cs = customerSummary();
   $('custEmpty').classList.toggle('hidden', cs.length > 0);
-  $('custSummary').textContent = cs.length ? '— ' + cs.length : '';
+  $('custSummary').textContent = cs.length ? '· ' + cs.length + (cs.length === 1 ? ' customer' : ' customers') : '';
   cs.forEach(c => {
     const row = document.createElement('div');
     row.className = 'cust-row';
@@ -686,12 +830,88 @@ function renderCustomers() {
   });
 }
 
-function clearToday() {
-  if (!confirm('Delete all of today\'s sales records? This cannot be undone.')) return;
-  sales = sales.filter(s => s.iso !== todayIso());
-  saveSales();
-  renderToday();
-  setStatus('Today\'s records cleared.', 'ok');
+// consolidated customer summary PDF — all named customers, all stored sales
+function buildCustomerReportPdf() {
+  const cs = customerSummary();
+  const grand = cs.reduce((s, c) => s + c.total, 0);
+
+  const { jsPDF } = window.jspdf;
+  const W = 80, M = 5, inner = W - 2 * M;
+
+  function layout(doc, draw) {
+    let y = 8;
+    const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
+    const text = (t, x, yy, o) => { if (draw) doc.text(t, x, yy, o); };
+    const dash = () => {
+      if (draw) {
+        doc.setLineDashPattern([0.8, 0.8], 0);
+        doc.line(M, y, W - M, y);
+        doc.setLineDashPattern([], 0);
+      }
+      y += 3;
+    };
+
+    font('bold', 13);
+    doc.splitTextToSize(settings.shopName || 'Vegetable Shop', inner).forEach(l => {
+      text(l, W / 2, y, { align: 'center' }); y += 4.5;
+    });
+    font('normal', 8);
+    text('CUSTOMER SUMMARY', W / 2, y, { align: 'center' }); y += 3.6;
+    text(cs.length + ' customers · generated ' + fmtDate(todayIso()), W / 2, y, { align: 'center' });
+    y += 3.6;
+    dash();
+
+    cs.forEach(c => {
+      font('bold', 8);
+      const lines = doc.splitTextToSize(c.name, 46);
+      text(lines, M, y);
+      text(pdfMoney(c.total), W - M, y, { align: 'right' });
+      y += lines.length * 3.6;
+      font('normal', 7.5);
+      text(c.bills + (c.bills === 1 ? ' bill' : ' bills') + ' · last ' + fmtDate(c.last), M + 2, y);
+      y += 4.4;
+    });
+    dash();
+
+    font('bold', 11);
+    text('TOTAL', M, y + 0.5);
+    text(pdfMoney(grand), W - M, y + 0.5, { align: 'right' });
+    y += 5;
+    dash();
+    font('normal', 7.5);
+    text('Generated by Mobile Invoice ' + APP_VERSION, W / 2, y, { align: 'center' });
+    return y;
+  }
+
+  const measure = new jsPDF({ unit: 'mm', format: [W, 400] });
+  const height = layout(measure, false) + 6;
+  const doc = new jsPDF({
+    unit: 'mm', format: [W, height],
+    orientation: height > W ? 'portrait' : 'landscape'
+  });
+  layout(doc, true);
+  return { doc, fileName: 'customer-summary-' + todayIso() + '.pdf', count: cs.length };
+}
+
+async function customerReport() {
+  const { doc, fileName, count } = buildCustomerReportPdf();
+  if (!count) { setStatus('No named customers yet.', 'err'); return; }
+  const res = await shareFile(doc.output('blob'), fileName,
+    'Customer summary — ' + count + ' customers', '');
+  if (res === 'shared') setStatus('Customer summary shared.', 'ok');
+  else if (res === 'downloaded') setStatus('Customer summary downloaded.', 'ok');
+}
+
+// clear the unbilled items + bill fields — invoice number and recorded bills untouched
+function clearDraft() {
+  editingSale = null;
+  items = [];
+  $('custName').value = '';
+  $('custPhone').value = '';
+  $('discount').value = '';
+  $('cashIn').value = '';
+  renderItems(); renderTotals(); saveAll();
+  toast('Current bill items cleared.');
 }
 
 function buildDayReportPdf() {
@@ -838,17 +1058,102 @@ async function stockReport() {
   else if (res === 'downloaded') setStatus('Stock summary downloaded. Attach it in WhatsApp.', 'ok');
 }
 
+// consolidated month report — item-wise qty + amount for the picked month
+function buildMonthReportPdf() {
+  const m = $('histMonth').value;
+  const bills = histBills();
+  const agg = {};
+  bills.forEach(b => b.items.forEach(it => {
+    const k = it.name.toLowerCase() + '|' + it.unit;
+    if (!agg[k]) agg[k] = { name: it.name, unit: it.unit, qty: 0, amt: 0 };
+    agg[k].qty += it.qty;
+    agg[k].amt += it.qty * it.rate;
+  }));
+  const rows = Object.values(agg).sort((a, b) => b.amt - a.amt);
+  const grand = bills.reduce((s, b) => s + b.total, 0);
+
+  const { jsPDF } = window.jspdf;
+  const W = 80, M = 5, inner = W - 2 * M;
+
+  function layout(doc, draw) {
+    let y = 8;
+    const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
+    const text = (t, x, yy, o) => { if (draw) doc.text(t, x, yy, o); };
+    const dash = () => {
+      if (draw) {
+        doc.setLineDashPattern([0.8, 0.8], 0);
+        doc.line(M, y, W - M, y);
+        doc.setLineDashPattern([], 0);
+      }
+      y += 3;
+    };
+
+    font('bold', 13);
+    doc.splitTextToSize(settings.shopName || 'Vegetable Shop', inner).forEach(l => {
+      text(l, W / 2, y, { align: 'center' }); y += 4.5;
+    });
+    font('normal', 8);
+    text('MONTH SALES', W / 2, y, { align: 'center' }); y += 3.6;
+    text(fmtMonth(m) + '  (' + bills.length + ' bills)', W / 2, y, { align: 'center' });
+    y += 3.6;
+    dash();
+
+    font('bold', 8);
+    text('Item', M, y);
+    text('Qty', 54, y, { align: 'right' });
+    text('Amt', W - M, y, { align: 'right' });
+    y += 1.5;
+    dash();
+    font('normal', 8);
+    rows.forEach(r => {
+      const lines = doc.splitTextToSize(r.name, 34);
+      text(lines, M, y);
+      text((Math.round(r.qty * 100) / 100) + ' ' + r.unit, 54, y, { align: 'right' });
+      text(pdfMoney(r.amt), W - M, y, { align: 'right' });
+      y += lines.length * 3.6 + 1.2;
+    });
+    dash();
+
+    font('bold', 11);
+    text('TOTAL SALES', M, y + 0.5);
+    text(pdfMoney(grand), W - M, y + 0.5, { align: 'right' });
+    y += 5;
+    dash();
+    font('normal', 7.5);
+    text('Generated by Mobile Invoice ' + APP_VERSION, W / 2, y, { align: 'center' });
+    return y;
+  }
+
+  const measure = new jsPDF({ unit: 'mm', format: [W, 400] });
+  const height = layout(measure, false) + 6;
+  const doc = new jsPDF({
+    unit: 'mm', format: [W, height],
+    orientation: height > W ? 'portrait' : 'landscape'
+  });
+  layout(doc, true);
+  return { doc, fileName: 'sales-' + m + '.pdf', bills: bills.length };
+}
+
+async function monthReport() {
+  const { doc, fileName, bills } = buildMonthReportPdf();
+  if (!bills) { toast('No sales in this month.'); return; }
+  const res = await shareFile(doc.output('blob'), fileName,
+    'Sales ' + fmtMonth($('histMonth').value) + ' — ' + bills + ' bills', '');
+  if (res === 'shared') setStatus('Month report shared.', 'ok');
+  else if (res === 'downloaded') setStatus('Month report downloaded.', 'ok');
+}
+
 function newInvoice() {
   archiveCurrent(); // safety net: log unsaved bill before clearing
   billRecorded = false;
+  editingSale = null;
   items = [];
   $('custName').value = '';
   $('custPhone').value = '';
   $('discount').value = '';
   $('cashIn').value = '';
-  invoiceCounter += 1;
-  localStorage.setItem(LS.counter, String(invoiceCounter));
-  $('invoiceNo').value = String(invoiceCounter);
+  if (skipAdvance) { skipAdvance = false; $('invoiceNo').value = String(invoiceCounter); }
+  else advanceInvoice();
   renderItems(); renderTotals(); saveAll();
   setStatus('New invoice #' + invoiceCounter, 'ok');
 }
@@ -882,7 +1187,7 @@ async function activate() {
 
 /* ---------- init ---------- */
 
-function init() {
+async function init() {
   if (LICENSE_ENABLED && localStorage.getItem(LS.license) !== 'ok') {
     $('activateBtn').addEventListener('click', activate);
     $('licenseKey').addEventListener('keydown', e => { if (e.key === 'Enter') activate(); });
@@ -891,18 +1196,20 @@ function init() {
   $('lockScreen').classList.add('hidden');
   $('appVer').textContent = APP_VERSION;
   loadAll();
+  await loadSales(); // IndexedDB — async
   renderSettings();
   buildQuickItems();
   renderItems();
   renderTotals();
   $('invoiceNo').value = String(invoiceCounter);
   $('invoiceDate').value = todayIso();
+  $('histMonth').value = todayIso().slice(0, 7);
   renderToday();
 
   ['shopName', 'shopAddress', 'shopPhone'].forEach(id =>
     $(id).addEventListener('input', () => {
       settings[id] = $(id).value.trim();
-      $('settingsSummary').textContent = settings.shopName ? '— ' + settings.shopName : '';
+      $('pmShop').textContent = settings.shopName || 'No shop name set';
       saveAll();
     }));
   $('currency').addEventListener('input', () => {
@@ -915,15 +1222,18 @@ function init() {
   [$('itemName'), $('itemQty'), $('itemRate')].forEach(el =>
     el.addEventListener('keydown', e => { if (e.key === 'Enter') addItem(); }));
 
-  $('addVegBtn').addEventListener('click', addVeg);
-  $('newVeg').addEventListener('keydown', e => { if (e.key === 'Enter') addVeg(); });
-
   ['custName', 'custPhone', 'discount', 'cashIn'].forEach(id =>
     $(id).addEventListener('input', () => { renderTotals(); saveAll(); }));
 
+  const closeDone = () => { $('doneModal').classList.add('hidden'); newInvoice(); };
+  $('doneShare').addEventListener('click', () => sharePdf(lastBilled || invoiceData()));
+  $('doneOk').addEventListener('click', closeDone);
+  $('doneModal').addEventListener('click', e => { if (e.target === $('doneModal')) closeDone(); });
+
   $('saveBillBtn').addEventListener('click', confirmBill);
-  $('shareBtn').addEventListener('click', () => sharePdf(invoiceData()));
-  $('newBtn').addEventListener('click', newInvoice);
+  // after Done→newInvoice the form is empty — still share the just-billed receipt
+  $('shareBtn').addEventListener('click', () => sharePdf(items.length || !lastBilled ? invoiceData() : lastBilled));
+
 
   $('reviewBtn').addEventListener('click', () => showReview(invoiceData()));
   $('reviewClose').addEventListener('click', hideReview);
@@ -932,7 +1242,18 @@ function init() {
   $('reviewOpenPdf').addEventListener('click', () => openPdf(previewData || invoiceData()));
   $('dayReportBtn').addEventListener('click', dayReport);
   $('stockReportBtn').addEventListener('click', stockReport);
-  $('clearDayBtn').addEventListener('click', clearToday);
+  $('clearDayBtn').addEventListener('click', clearDraft);
+  $('custReportBtn').addEventListener('click', customerReport);
+  $('histMonth').addEventListener('change', renderHistSummary);
+  $('histReportBtn').addEventListener('click', monthReport);
+
+  $('profileBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    $('profileMenu').classList.toggle('hidden');
+  });
+  document.addEventListener('click', e => {
+    if (!e.target.closest('#profileMenu')) $('profileMenu').classList.add('hidden');
+  });
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
