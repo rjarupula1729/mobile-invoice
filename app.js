@@ -367,7 +367,7 @@ function buildPdf(d) {
       });
     }
     if (d.shopTagline2) {
-      font('normal', 12); // second speciality line — between shop name and line 1
+      font('bold', 12); // second speciality line — between shop name and line 1
       doc.splitTextToSize(d.shopTagline2, inner).forEach(l => {
         text(l, W / 2, y, { align: 'center' }); y += 5.4;
       });
