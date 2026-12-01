@@ -22,7 +22,7 @@ const LS = {
   license: 'ci_license', hiddenVeg: 'ci_hidden_veg', auth: 'ci_auth'
 };
 
-let settings = { shopName: '', shopAddress: '', shopPhone: '', currency: 'Rs' };
+let settings = { shopName: '', shopOwner: '', shopTagline: '', shopTagline2: '', shopAddress: '', shopPhone: '', currency: 'Rs' };
 let items = [];
 let invoiceCounter = 1;
 let customVeg = [];
@@ -137,6 +137,9 @@ function toast(msg) {
 
 function renderSettings() {
   $('shopName').value = settings.shopName;
+  $('shopOwner').value = settings.shopOwner || '';
+  $('shopTagline').value = settings.shopTagline || '';
+  $('shopTagline2').value = settings.shopTagline2 || '';
   $('shopAddress').value = settings.shopAddress;
   $('shopPhone').value = settings.shopPhone;
   $('currency').value = settings.currency;
@@ -311,6 +314,9 @@ function buildQuickItems() {
 function invoiceData() {
   return {
     shopName: settings.shopName || 'Vegetable Shop',
+    shopOwner: settings.shopOwner,
+    shopTagline: settings.shopTagline,
+    shopTagline2: settings.shopTagline2,
     shopAddress: settings.shopAddress,
     shopPhone: settings.shopPhone,
     no: $('invoiceNo').value.trim() || String(invoiceCounter),
@@ -342,18 +348,37 @@ function buildPdf(d) {
       y += 5;
     };
 
-    // header
-    font('bold', 17);
-    doc.splitTextToSize(d.shopName, inner).forEach(l => {
-      text(l, W / 2, y, { align: 'center' }); y += 7;
+    // cash-memo header — title, proprietor block top-right; whole header block prints blue
+    if (draw) doc.setTextColor(20, 60, 170);
+    font('bold', 11);
+    text('CASH MEMO', W / 2, y, { align: 'center' });
+    font('normal', 8.5);
+    if (d.shopOwner) text('Prop: ' + d.shopOwner, W - M, y, { align: 'right' });
+    y += 4.2;
+    if (d.shopPhone) { text('Cell: ' + d.shopPhone, W - M, y, { align: 'right' }); y += 1.6; }
+    font('bold', 16);
+    doc.splitTextToSize(d.shopName.toUpperCase(), inner).forEach(l => {
+      text(l, W / 2, y, { align: 'center' }); y += 6.5;
     });
     font('normal', 9.5);
+    if (d.shopTagline) {
+      doc.splitTextToSize(d.shopTagline, inner).forEach(l => {
+        text(l, W / 2, y, { align: 'center' }); y += 4.4;
+      });
+    }
+    if (d.shopTagline2) {
+      font('normal', 12); // second speciality line — between shop name and line 1
+      doc.splitTextToSize(d.shopTagline2, inner).forEach(l => {
+        text(l, W / 2, y, { align: 'center' }); y += 5.4;
+      });
+      font('normal', 9.5);
+    }
     if (d.shopAddress) {
       doc.splitTextToSize(d.shopAddress, inner).forEach(l => {
         text(l, W / 2, y, { align: 'center' }); y += 4.4;
       });
     }
-    if (d.shopPhone) { text('Ph: ' + d.shopPhone, W / 2, y, { align: 'center' }); y += 4.4; }
+    if (draw) doc.setTextColor(0, 0, 0);
     y += 2;
     rule();
 
@@ -416,6 +441,23 @@ function buildPdf(d) {
       text('UDHAAR — pay later', M, y);
       y += 5;
     }
+
+    // round stamp — shop seal over the middle of the totals row
+    if (draw) {
+      const sx = W / 2 + 10, sy = y - 12, sr = 15;
+      try { doc.setGState(new doc.GState({ opacity: 0.55 })); } catch (e) { /* older jsPDF */ }
+      doc.setDrawColor(20, 60, 170);
+      doc.setLineWidth(0.7); doc.circle(sx, sy, sr);
+      doc.setLineWidth(0.3); doc.circle(sx, sy, sr - 2.2);
+      doc.setTextColor(20, 60, 170);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5);
+      const wl = doc.splitTextToSize(d.shopName.toUpperCase(), sr * 1.5).slice(0, 3);
+      let ty = sy - (wl.length - 1) * 1.6;
+      wl.forEach(l => { doc.text(l, sx, ty, { align: 'center', angle: -8 }); ty += 3.2; });
+      try { doc.setGState(new doc.GState({ opacity: 1 })); } catch (e) { /* older jsPDF */ }
+      doc.setTextColor(0, 0, 0);
+    }
+
     if (y > 268) doc.addPage();
     y = 276; // pin the closing block to the page bottom
     rule();
@@ -445,9 +487,15 @@ function showReview(d) {
   previewData = d;
   const total = Math.max(0, d.subtotal - d.discount);
 
-  let h = '<div class="r-shop">' + esc(d.shopName) + '</div>';
+  let h = '<div class="r-headrow"><span class="r-prop">'
+    + (d.shopOwner ? 'Prop: ' + esc(d.shopOwner) : '')
+    + (d.shopOwner && d.shopPhone ? '<br>' : '')
+    + (d.shopPhone ? 'Cell: ' + esc(d.shopPhone) : '')
+    + '</span>CASH MEMO</div>';
+  h += '<div class="r-shop">' + esc(d.shopName) + '</div>';
+  if (d.shopTagline) h += '<div class="r-sub">' + esc(d.shopTagline) + '</div>';
+  if (d.shopTagline2) h += '<div class="r-sub r-tag2">' + esc(d.shopTagline2) + '</div>';
   if (d.shopAddress) h += '<div class="r-sub">' + esc(d.shopAddress) + '</div>';
-  if (d.shopPhone) h += '<div class="r-sub">Ph: ' + esc(d.shopPhone) + '</div>';
   h += '<div class="r-dash"></div>';
   h += '<div class="r-row"><span>Invoice: ' + esc(d.no) + '</span><span>' + esc(d.date) + '</span></div>';
   if (d.custName) h += '<div>Customer: ' + esc(d.custName) + '</div>';
@@ -470,9 +518,11 @@ function showReview(d) {
     h += '<div class="r-row"><span>Balance</span><span>' + esc(money(d.cash - total)) + '</span></div>';
   }
   if (d.credit) h += '<div class="r-row r-total"><span>UDHAAR</span><span>pay later</span></div>';
+  h += '<div class="r-stampwrap"><div class="r-stamp"><span>' + esc(d.shopName) + '</span></div></div>';
   h += '<div class="r-foot"><div class="r-dash"></div>'
     + '<div class="r-thanks">Thank you! Visit again.</div>'
     + '<div class="r-thanks">Generated by Mobile Invoice ' + APP_VERSION + ' · © ' + new Date().getFullYear() + ' MaanukotaGenNext</div></div>';
+
 
   $('receiptPreview').innerHTML = h;
   $('reviewModal').classList.remove('hidden');
@@ -1093,9 +1143,11 @@ function buildCustomerReportPdf() {
 
   // header
   font('bold', 15);
-  doc.splitTextToSize(settings.shopName || 'Vegetable Shop', inner).forEach(l => {
+  doc.setTextColor(20, 60, 170);
+  doc.splitTextToSize((settings.shopName || 'Vegetable Shop').toUpperCase(), inner).forEach(l => {
     text(l, W / 2, y, { align: 'center' }); y += 6;
   });
+  black();
   font('normal', 9);
   text('CUSTOMER / UDHAR ANALYSIS', W / 2, y, { align: 'center' }); y += 4.4;
   text(cs.length + ' customers · generated ' + fmtDate(todayIso()), W / 2, y, { align: 'center' });
@@ -1226,9 +1278,11 @@ function buildRateCardPdf() {
     };
 
     font('bold', 13);
-    doc.splitTextToSize(settings.shopName || 'Vegetable Shop', inner).forEach(l => {
+    if (draw) doc.setTextColor(20, 60, 170);
+    doc.splitTextToSize((settings.shopName || 'Vegetable Shop').toUpperCase(), inner).forEach(l => {
       text(l, W / 2, y, { align: 'center' }); y += 4.5;
     });
+    if (draw) doc.setTextColor(0, 0, 0);
     font('normal', 8);
     text('TODAY\'S RATE LIST', W / 2, y, { align: 'center' }); y += 3.6;
     text(fmtDate(todayIso()), W / 2, y, { align: 'center' }); y += 3.6;
@@ -1382,9 +1436,11 @@ function buildDayReportPdf() {
     };
 
     font('bold', 13);
-    doc.splitTextToSize(settings.shopName || 'Vegetable Shop', inner).forEach(l => {
+    if (draw) doc.setTextColor(20, 60, 170);
+    doc.splitTextToSize((settings.shopName || 'Vegetable Shop').toUpperCase(), inner).forEach(l => {
       text(l, W / 2, y, { align: 'center' }); y += 4.5;
     });
+    if (draw) doc.setTextColor(0, 0, 0);
     font('normal', 8);
     text('DAY SALES', W / 2, y, { align: 'center' }); y += 3.6;
     text(fmtDate(todayIso()), W / 2, y, { align: 'center' }); y += 3.6;
@@ -1453,9 +1509,11 @@ function buildStockReportPdf() {
   };
 
   font('bold', 15);
-  doc.splitTextToSize(settings.shopName || 'Vegetable Shop', inner).forEach(l => {
+  doc.setTextColor(20, 60, 170);
+  doc.splitTextToSize((settings.shopName || 'Vegetable Shop').toUpperCase(), inner).forEach(l => {
     text(l, W / 2, y, { align: 'center' }); y += 6;
   });
+  doc.setTextColor(0, 0, 0);
   font('normal', 9);
   text('STOCK SOLD SUMMARY', W / 2, y, { align: 'center' }); y += 4.4;
   text(fmtDate(todayIso()) + '  ·  ' + bills.length + ' bills', W / 2, y, { align: 'center' }); y += 5;
@@ -1516,9 +1574,11 @@ function buildMonthReportPdf() {
   };
 
   font('bold', 15);
-  doc.splitTextToSize(settings.shopName || 'Vegetable Shop', inner).forEach(l => {
+  doc.setTextColor(20, 60, 170);
+  doc.splitTextToSize((settings.shopName || 'Vegetable Shop').toUpperCase(), inner).forEach(l => {
     text(l, W / 2, y, { align: 'center' }); y += 6;
   });
+  doc.setTextColor(0, 0, 0);
   font('normal', 9);
   text('MONTH SALES', W / 2, y, { align: 'center' }); y += 4.4;
   text(fmtMonth(m) + '  ·  ' + bills.length + ' bills', W / 2, y, { align: 'center' }); y += 5;
@@ -1649,7 +1709,7 @@ async function init() {
   $('histMonth').value = todayIso().slice(0, 7);
   renderToday();
 
-  ['shopName', 'shopAddress', 'shopPhone'].forEach(id =>
+  ['shopName', 'shopOwner', 'shopTagline', 'shopTagline2', 'shopAddress', 'shopPhone'].forEach(id =>
     $(id).addEventListener('input', () => {
       settings[id] = $(id).value.trim();
       $('pmShop').textContent = settings.shopName || 'No shop name set';
