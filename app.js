@@ -517,9 +517,9 @@ function buildPdf(d) {
     }
 
     const qrOk = !!(d.verify && typeof qrcode === 'function');
-    if (y > (qrOk ? 240 : 268)) doc.addPage();
+    if (y > (qrOk ? 238 : 268)) doc.addPage();
     if (qrOk) {
-      drawQr(doc, billQrText(d), W - M - 24, 245, 24);
+      drawQr(doc, billQrText(d), W - M - 28, 242, 28);
       font('normal', 7.5);
       text('Scan to verify · ' + d.verify, W - M - 12, 272.5, { align: 'center' });
     }
@@ -1786,15 +1786,12 @@ function stampVerify(b) {
   billVerify(b).then(c => { b.verify = c; saveSales(); }).catch(() => {});
 }
 
-// text baked into the QR — compact so modules stay big enough for phone cameras
+// text baked into the QR — one fixed format so it always scans: total + code
 function billQrText(d) {
   const total = Math.max(0, d.subtotal - d.discount);
-  const its = d.items.slice(0, 6).map(i => i.name + ' ' + i.qty + i.unit + 'x' + i.rate).join(', ')
-    + (d.items.length > 6 ? ' +' + (d.items.length - 6) : '');
   return 'MBILL - ' + (d.shopName || 'Vegetable Shop') + '\n'
     + 'Inv ' + d.no + (d.rev ? '-R' + d.rev : '') + ' - ' + d.date + (d.custName ? ' - ' + d.custName : '') + '\n'
-    + its + '\n'
-    + 'Total ' + pdfMoney(total) + ' - Code ' + (d.verify || '');
+    + 'TOTAL ' + pdfMoney(total) + ' - Code ' + (d.verify || '');
 }
 
 // draw a QR code into the PDF at (x, y) with the given mm size
