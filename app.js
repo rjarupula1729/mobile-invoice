@@ -466,13 +466,17 @@ function buildPdf(d) {
       text('Cash', M, y);
       text(pdfMoney(d.cash), W - M, y, { align: 'right' });
       y += 5;
-      text('Balance', M, y);
-      text(pdfMoney(d.cash - total), W - M, y, { align: 'right' });
-      y += 5;
+      if (d.cash - total > 0) {
+        text('Balance', M, y);
+        text(pdfMoney(d.cash - total), W - M, y, { align: 'right' });
+        y += 5;
+      }
     }
     if (d.credit) {
+      const due = Math.max(0, total - (d.cash || 0));
       font('bold', 10);
-      text('UDHAAR — pay later', M, y);
+      if (due > 0) { text('UDHAAR DUE', M, y); text(pdfMoney(due), W - M, y, { align: 'right' }); }
+      else text('UDHAAR — pay later', M, y);
       y += 5;
     }
     const revLines = (d.edits || []).map((ed, i) => 'Rev R' + (i + 1) + (ed.remark ? ' — ' + ed.remark : ''));
@@ -579,9 +583,14 @@ function showReview(d) {
   h += '<div class="r-row r-total"><span>TOTAL</span><span>' + esc(money(total)) + '</span></div>';
   if (d.cash > 0) {
     h += '<div class="r-row"><span>Cash</span><span>' + esc(money(d.cash)) + '</span></div>';
-    h += '<div class="r-row"><span>Balance</span><span>' + esc(money(d.cash - total)) + '</span></div>';
+    if (d.cash - total > 0) h += '<div class="r-row"><span>Balance</span><span>' + esc(money(d.cash - total)) + '</span></div>';
   }
-  if (d.credit) h += '<div class="r-row r-total"><span>UDHAAR</span><span>pay later</span></div>';
+  if (d.credit) {
+    const due = Math.max(0, total - (d.cash || 0));
+    h += due > 0
+      ? '<div class="r-row r-total"><span>UDHAAR DUE</span><span>' + esc(money(due)) + '</span></div>'
+      : '<div class="r-row r-total"><span>UDHAAR</span><span>pay later</span></div>';
+  }
   (d.edits || []).forEach((ed, i) => {
     h += '<div class="r-row"><span>Rev R' + (i + 1) + '</span><span>' + esc(ed.remark || '') + '</span></div>';
   });
@@ -795,8 +804,20 @@ function updateSale(b, d) {
 function confirmBill() {
   if (!items.length) { toast('Add at least one item to the bill first.'); return; }
   let d = invoiceData();
+  const billTotal = Math.max(0, d.subtotal - d.discount);
+  if (billTotal > 0 && d.cash > 0 && d.cash < billTotal && !d.credit) {
+    $('udhaar').checked = true; // part paid — the rest is udhaar
+    $('udhaar').dispatchEvent(new Event('change'));
+    d.credit = true;
+    toast('Part paid — ' + money(billTotal - d.cash) + ' goes to udhaar.');
+  }
   if (d.credit && !d.custName) { toast('Udhaar bills need a customer name.'); return; }
   if (editingSale && !d.remark) { toast('Add a remark — why is this bill edited?'); return; }
+  if (billTotal > 0 && !d.cash && !d.credit) {
+    $('cashAskMsg').innerHTML = 'Cash received?<br>Total <b>' + esc(money(billTotal)) + '</b> — enter the amount or mark as Udhaar.';
+    $('cashModal').classList.remove('hidden');
+    return;
+  }
   const edited = !!editingSale;
   if (edited) {
     updateSale(editingSale, d);
@@ -1222,6 +1243,12 @@ function renderCustomers() {
       dueLine.append(dl, dv, set);
       det.insertBefore(dueLine, det.firstChild);
     }
+    const pdfBtn = document.createElement('button');
+    pdfBtn.className = 'btn btn-secondary btn-sm';
+    pdfBtn.type = 'button';
+    pdfBtn.textContent = 'Download ledger (PDF)';
+    pdfBtn.addEventListener('click', e => { e.stopPropagation(); customerLedger(c.name); });
+    det.appendChild(pdfBtn);
     row.addEventListener('click', () => det.classList.toggle('hidden'));
     list.appendChild(det);
   });
@@ -1509,6 +1536,99 @@ function importBackup(ev) {
   r.readAsText(f);
 }
 
+// one customer's full ledger — every billed line: bill, date, item, qty, rate, amount
+function buildCustomerLedgerPdf(custName) {
+  const key = custName.trim().toLowerCase();
+  const bills = sales.filter(b => (b.cust || '').trim().toLowerCase() === key)
+    .sort((a, b) => a.iso === b.iso ? String(a.no).localeCompare(b.no) : a.iso.localeCompare(b.iso));
+  if (!bills.length) return { bills: 0 };
+  const lines = [];
+  bills.forEach(b => b.items.forEach(it =>
+    lines.push({ no: billNo(b), iso: b.iso, name: it.name, unit: it.unit, qty: it.qty, rate: it.rate, amt: it.qty * it.rate })));
+  const grand = bills.reduce((s, b) => s + b.total, 0);
+  const due = bills.reduce((s, b) => s + (b.credit && !b.settled ? b.total : 0), 0);
+
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+  const W = 210, M = 14, inner = W - 2 * M;
+  const BOTTOM = 272;
+  let y = 20;
+  const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
+  const text = (t, x, yy, o) => doc.text(t, x, yy, o);
+  const rule = () => {
+    doc.setDrawColor(170); doc.setLineWidth(0.3); doc.line(M, y, W - M, y);
+    y += 5;
+  };
+  const drawHead = () => {
+    font('bold', 9);
+    text('Bill', M, y);
+    text('Date', 34, y);
+    text('Item', 60, y);
+    text('Qty', 148, y, { align: 'right' });
+    text('Rate', 168, y, { align: 'right' });
+    text('Amount', W - M, y, { align: 'right' });
+    y += 2; rule();
+  };
+  const page = h => { if (y + h > BOTTOM) { doc.addPage(); y = 18; drawHead(); } };
+
+  font('bold', 15);
+  doc.setTextColor(20, 60, 170);
+  doc.splitTextToSize((settings.shopName || 'Vegetable Shop').toUpperCase(), inner).forEach(l => {
+    text(l, W / 2, y, { align: 'center' }); y += 6;
+  });
+  doc.setTextColor(0, 0, 0);
+  font('normal', 9);
+  text('CUSTOMER LEDGER', W / 2, y, { align: 'center' }); y += 4.4;
+  text(custName + '  ·  ' + bills.length + ' bills · ' + fmtDate(bills[0].iso) + ' – ' + fmtDate(bills[bills.length - 1].iso),
+    W / 2, y, { align: 'center' }); y += 5;
+  rule();
+
+  drawHead();
+  font('normal', 9);
+  lines.forEach(r => {
+    const its = doc.splitTextToSize(r.name + ' (' + r.unit + ')', 82);
+    page(its.length * 4.4 + 1.6);
+    text('#' + r.no, M, y);
+    text(fmtDate(r.iso), 34, y);
+    text(its, 60, y);
+    text(String(Math.round(r.qty * 100) / 100), 148, y, { align: 'right' });
+    text(pdfMoney(r.rate), 168, y, { align: 'right' });
+    text(pdfMoney(r.amt), W - M, y, { align: 'right' });
+    y += its.length * 4.4 + 1.6;
+  });
+  page(16); rule();
+
+  font('bold', 12);
+  text('TOTAL', M, y);
+  text(pdfMoney(grand), W - M, y, { align: 'right' });
+  y += 6;
+  if (due) {
+    font('bold', 10);
+    doc.setTextColor(192, 57, 43);
+    text('UDHAAR DUE', M, y);
+    text(pdfMoney(due), W - M, y, { align: 'right' });
+    doc.setTextColor(0, 0, 0);
+    y += 6;
+  }
+
+  if (y > 262) doc.addPage();
+  y = 276;
+  rule();
+  font('normal', 8);
+  text(PDF_FOOTER, W / 2, 288, { align: 'center' });
+  const cust = custName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return { doc, fileName: (cust || 'customer') + '-ledger.pdf', bills: bills.length };
+}
+
+async function customerLedger(custName) {
+  const { doc, fileName, bills } = buildCustomerLedgerPdf(custName);
+  if (!bills) { toast('No bills for ' + custName + ' yet.'); return; }
+  const res = await shareFile(doc.output('blob'), fileName,
+    custName + ' — ledger · ' + bills + ' bills', '');
+  if (res === 'shared') setStatus(custName + ' ledger shared.', 'ok');
+  else if (res === 'downloaded') setStatus(custName + ' ledger downloaded.', 'ok');
+}
+
 async function customerReport() {
   const { doc, fileName, count } = buildCustomerReportPdf();
   if (!count) { setStatus('No named customers yet.', 'err'); return; }
@@ -1674,7 +1794,7 @@ function buildMonthReportPdf() {
   const bills = histBills();
   const lines2 = []; // flat list — every billed line: item, qty, rate, date, invoice no, amount
   bills.forEach(b => b.items.forEach(it =>
-    lines2.push({ name: it.name, unit: it.unit, qty: it.qty, rate: it.rate, iso: b.iso, no: b.no, noTxt: billNo(b), amt: it.qty * it.rate })));
+    lines2.push({ cust: b.cust || 'Walk-in', name: it.name, unit: it.unit, qty: it.qty, rate: it.rate, iso: b.iso, no: b.no, noTxt: billNo(b), amt: it.qty * it.rate })));
   lines2.sort((a, b) => a.iso === b.iso ? a.no - b.no : a.iso.localeCompare(b.iso));
   const grand = bills.reduce((s, b) => s + b.total, 0);
 
@@ -1685,11 +1805,22 @@ function buildMonthReportPdf() {
   let y = 20;
   const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
   const text = (t, x, yy, o) => doc.text(t, x, yy, o);
-  const page = h => { if (y + h > BOTTOM) { doc.addPage(); y = 18; } };
   const rule = () => {
     doc.setDrawColor(170); doc.setLineWidth(0.3); doc.line(M, y, W - M, y);
     y += 5;
   };
+  const drawHead = () => {
+    font('bold', 9);
+    text('Customer', M, y);
+    text('Item', 52, y);
+    text('Qty', 106, y, { align: 'right' });
+    text('Rate', 126, y, { align: 'right' });
+    text('Date', 132, y);
+    text('Bill', 170, y, { align: 'right' });
+    text('Amount', W - M, y, { align: 'right' });
+    y += 2; rule();
+  };
+  const page = h => { if (y + h > BOTTOM) { doc.addPage(); y = 18; drawHead(); } };
 
   font('bold', 15);
   doc.setTextColor(20, 60, 170);
@@ -1702,25 +1833,20 @@ function buildMonthReportPdf() {
   text(fmtMonth(m) + '  ·  ' + bills.length + ' bills', W / 2, y, { align: 'center' }); y += 5;
   rule();
 
-  font('bold', 9);
-  text('Item', M, y);
-  text('Qty', 88, y, { align: 'right' });
-  text('Rate', 112, y, { align: 'right' });
-  text('Date', 124, y);
-  text('Inv No', 152, y, { align: 'right' });
-  text('Amount', W - M, y, { align: 'right' });
-  y += 2; rule();
+  drawHead();
   font('normal', 9);
   lines2.forEach(r => {
-    const lines = doc.splitTextToSize(r.name + ' (' + r.unit + ')', 68);
-    page(lines.length * 4.4 + 1.6);
-    text(lines, M, y);
-    text(String(Math.round(r.qty * 100) / 100), 88, y, { align: 'right' });
-    text(pdfMoney(r.rate), 112, y, { align: 'right' });
-    text(fmtDate(r.iso), 124, y);
-    text('#' + r.noTxt, 152, y, { align: 'right' });
+    const lines = doc.splitTextToSize(r.name + ' (' + r.unit + ')', 50);
+    const custs = doc.splitTextToSize(r.cust, 34);
+    page(Math.max(lines.length, custs.length) * 4.4 + 1.6);
+    text(custs, M, y);
+    text(lines, 52, y);
+    text(String(Math.round(r.qty * 100) / 100), 106, y, { align: 'right' });
+    text(pdfMoney(r.rate), 126, y, { align: 'right' });
+    text(fmtDate(r.iso), 132, y);
+    text('#' + r.noTxt, 170, y, { align: 'right' });
     text(pdfMoney(r.amt), W - M, y, { align: 'right' });
-    y += lines.length * 4.4 + 1.6;
+    y += Math.max(lines.length, custs.length) * 4.4 + 1.6;
   });
   page(12); rule();
 
@@ -1915,7 +2041,21 @@ async function init() {
   const closeDone = () => { $('doneModal').classList.add('hidden'); newInvoice(); };
   $('doneShare').addEventListener('click', () => sharePdf(lastBilled || invoiceData()));
   $('doneOk').addEventListener('click', closeDone);
-  $('doneModal').addEventListener('click', e => { if (e.target === $('doneModal')) closeDone(); });
+  // tapping outside only dismisses the popup — Done is what starts a fresh invoice
+  $('doneModal').addEventListener('click', e => { if (e.target === $('doneModal')) $('doneModal').classList.add('hidden'); });
+  $('cashYes').addEventListener('click', () => {
+    const d = invoiceData();
+    $('cashIn').value = Math.max(0, d.subtotal - d.discount); // cash = full total
+    renderTotals();
+    $('cashModal').classList.add('hidden');
+    confirmBill(); // bill as fully paid
+  });
+  $('cashNo').addEventListener('click', () => {
+    $('udhaar').checked = true;
+    $('udhaar').dispatchEvent(new Event('change')); // draft save + slow-payer warning
+    $('cashModal').classList.add('hidden');
+    confirmBill(); // re-runs — now billed as udhaar (customer name still enforced)
+  });
 
   $('saveBillBtn').addEventListener('click', confirmBill);
   // after Done→newInvoice the form is empty — still share the just-billed receipt
