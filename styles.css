@@ -782,6 +782,15 @@ input:focus, select:focus {
 
 .receipt table { width: 100%; border-collapse: collapse; }
 
+/* bordered bill-book grid */
+.receipt table.grid, .receipt table.grid th, .receipt table.grid td { border: 1px solid #b3b3b3; }
+.receipt table.grid th, .receipt table.grid td { padding: 3px 4px; }
+.receipt table.grid .c0 { width: 7%; text-align: center; }
+.receipt table.grid .c1 { width: 48%; }
+.receipt table.grid .c2 { width: 15%; }
+.receipt table.grid .c3 { width: 14%; }
+.receipt table.grid .c4 { width: 16%; }
+
 .receipt th, .receipt td { padding: 2px 0; vertical-align: top; }
 
 .receipt th { text-align: left; }
@@ -801,25 +810,31 @@ input:focus, select:focus {
 /* round stamp — shop seal beside the totals */
 .receipt .r-stampwrap { display: flex; justify-content: center; margin-top: 4px; }
 .receipt .r-stamp {
+  position: relative;
   width: 74px;
   height: 74px;
   border-radius: 50%;
   border: 2px solid rgba(20, 60, 170, .55);
-  box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 3.5px rgba(20, 60, 170, .4); /* inner ring */
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transform: rotate(-8deg);
+  box-shadow: inset 0 0 0 10px #fff, inset 0 0 0 11.5px rgba(20, 60, 170, .4); /* inner ring — name rides between the rings */
   color: rgba(20, 60, 170, .6);
+  transform: rotate(-8deg);
 }
-.receipt .r-stamp span {
-  font-size: 8px;
+.receipt .r-stamp i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  font-style: normal;
   font-weight: 700;
   text-transform: uppercase;
-  text-align: center;
-  line-height: 1.25;
-  padding: 6px;
-  overflow-wrap: anywhere;
+}
+.receipt .r-stamp .seal-ph {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-weight: 700;
+  letter-spacing: .4px;
+  white-space: nowrap;
 }
 
 

@@ -1,6 +1,6 @@
 {
-  "name": "Mobile Invoice — Vegetable Billing",
-  "short_name": "VegBill",
+  "name": "Mbill — Vegetable Billing",
+  "short_name": "Mbill",
   "description": "Create vegetable sale invoices and share them as PDF on WhatsApp.",
   "start_url": "./index.html",
   "display": "standalone",

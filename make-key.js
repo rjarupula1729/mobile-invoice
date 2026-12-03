@@ -1,4 +1,4 @@
-// Generate a new access key for Mobile Invoice.
+// Generate a new access key for Mbill.
 // Run:  node make-key.js
 // Give the printed key to the buyer; add the printed hash to keys.json.
 const crypto = require('crypto');
