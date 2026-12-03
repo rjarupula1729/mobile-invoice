@@ -36,6 +36,9 @@ let lastArchived = null; // snapshot of the bill as last saved to today's sales
 let editingSale = null; // sale being edited in place — Bill updates it, no new invoice
 
 const billNo = b => b.no + (b.rev ? '-R' + b.rev : ''); // 12 → 12-R1 after first edit
+
+// qrcode.js defaults to a Latin-1 byte map — switch it to real UTF-8 so names/marks encode correctly
+if (typeof qrcode === 'function') qrcode.stringToBytes = s => [...new TextEncoder().encode(s)];
 let skipAdvance = false; // edit saved → next Done shouldn't consume an invoice number
 
 /* ---------- persistence ---------- */
@@ -56,6 +59,11 @@ function loadAll() {
   try {
     const s = JSON.parse(localStorage.getItem(LS.settings));
     if (s) settings = { ...settings, ...s };
+    if (!settings.verifyKey) { // per-install secret used to sign bill verify codes
+      const a = new Uint8Array(16);
+      crypto.getRandomValues(a);
+      settings.verifyKey = [...a].map(x => x.toString(16).padStart(2, '0')).join('');
+    }
   } catch (e) {}
   invoiceCounter = parseInt(localStorage.getItem(LS.counter), 10) || 1;
   try {
@@ -322,6 +330,7 @@ function invoiceData() {
     shopAddress: settings.shopAddress,
     shopPhone: settings.shopPhone,
     no: $('invoiceNo').value.trim() || String(invoiceCounter),
+    iso: $('invoiceDate').value || todayIso(),
     date: fmtDate($('invoiceDate').value || new Date().toISOString().slice(0, 10)),
     custName: $('custName').value.trim(),
     custPhone: $('custPhone').value.trim(),
@@ -507,7 +516,13 @@ function buildPdf(d) {
       doc.setTextColor(0, 0, 0);
     }
 
-    if (y > 268) doc.addPage();
+    const qrOk = !!(d.verify && typeof qrcode === 'function');
+    if (y > (qrOk ? 240 : 268)) doc.addPage();
+    if (qrOk) {
+      drawQr(doc, billQrText(d), W - M - 24, 245, 24);
+      font('normal', 7.5);
+      text('Scan to verify · ' + d.verify, W - M - 12, 272.5, { align: 'center' });
+    }
     y = 276; // pin the closing block to the page bottom
     rule();
     font('normal', 9.5);
@@ -587,12 +602,24 @@ function showReview(d) {
   sealChars += '<i style="transform:translate(-50%,-50%) rotate(90deg) translateY(-31px)">·</i>'
     + '<i style="transform:translate(-50%,-50%) rotate(270deg) translateY(-31px)">·</i>';
   h += '<div class="r-stampwrap"><div class="r-stamp" style="font-size:' + sealFs.toFixed(1) + 'px">' + sealChars + '</div></div>';
+  h += '<div id="rVerify"></div>';
   h += '<div class="r-foot"><div class="r-dash"></div>'
     + '<div class="r-thanks">Thank you! Visit again.</div>'
     + '<div class="r-thanks">' + PDF_FOOTER + '</div></div>';
 
 
   $('receiptPreview').innerHTML = h;
+  billVerify({ no: d.no, rev: d.rev, iso: d.iso || todayIso(), cust: d.custName, items: d.items,
+    total: Math.max(0, d.subtotal - d.discount) }).then(code => {
+    const v = $('rVerify');
+    if (!v || typeof qrcode !== 'function') return;
+    v.className = 'r-verify';
+    v.appendChild(qrCanvas(billQrText({ ...d, verify: code }), 64));
+    const cap = document.createElement('div');
+    cap.className = 'r-verify-cap';
+    cap.textContent = 'Scan to verify · ' + code;
+    v.appendChild(cap);
+  }).catch(() => {});
   $('reviewModal').classList.remove('hidden');
 }
 
@@ -639,6 +666,10 @@ async function shareFile(blob, fileName, shareText, waPhone, forceWa) {
 
 async function sharePdf(d) {
   if (!d.items.length) { toast('Add at least one item to the bill first.'); return; }
+  if (!d.verify) d.verify = await billVerify({
+    no: d.no, rev: d.rev, iso: d.iso || todayIso(), cust: d.custName, items: d.items,
+    total: Math.max(0, d.subtotal - d.discount)
+  });
   const { blob, fileName } = buildPdf(d);
   const total = money(Math.max(0, d.subtotal - d.discount));
   // customer contact given → target their WhatsApp chat directly (wa.me needs country code)
@@ -702,7 +733,7 @@ function rememberRates(list) {
 function archiveCurrent() {
   if (!items.length || billRecorded) return;
   const d = invoiceData();
-  sales.push({
+  const b = {
     no: d.no,
     iso: todayIso(),
     time: new Date().toTimeString().slice(0, 5),
@@ -715,7 +746,9 @@ function archiveCurrent() {
     total: Math.max(0, d.subtotal - d.discount),
     credit: !!d.credit,
     settled: false
-  });
+  };
+  sales.push(b);
+  stampVerify(b);
   rememberRates(d.items);
   billRecorded = true;
   lastArchived = { ...d, items: d.items.map(it => ({ ...it })) }; // snapshot for change detection
@@ -753,6 +786,7 @@ function updateSale(b, d) {
     rev: (b.rev || 0) + 1
   });
   (b.edits = b.edits || []).push({ remark: d.remark, on: todayIso() });
+  stampVerify(b);
   rememberRates(d.items);
   saveSales();
   renderToday();
@@ -1015,8 +1049,10 @@ function saleToInvoiceData(b) {
     shopAddress: settings.shopAddress,
     shopPhone: settings.shopPhone,
     no: b.no,
+    iso: b.iso,
     rev: b.rev || 0,
     edits: b.edits || [],
+    verify: b.verify || '',
     date: fmtDate(b.iso),
     custName: b.cust || '',
     custPhone: b.phone || '',
@@ -1733,6 +1769,63 @@ function newInvoice() {
 async function sha256hex(s) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* ---------- bill tamper-proof (verify code + QR) ---------- */
+
+// short keyed checksum of the bill's real contents — editing the PDF can't reproduce it
+async function billVerify(b) {
+  const s = [b.no, b.rev || 0, b.iso, b.cust || '',
+    (b.items || []).map(i => i.name + i.qty + i.unit + i.rate).join('|'), b.total].join('~');
+  const h = await sha256hex(settings.verifyKey + '~' + s);
+  return h.slice(0, 4).toUpperCase() + '-' + h.slice(4, 8).toUpperCase();
+}
+
+// stamp the code onto a saved bill once the hash resolves
+function stampVerify(b) {
+  billVerify(b).then(c => { b.verify = c; saveSales(); }).catch(() => {});
+}
+
+// text baked into the QR — compact so modules stay big enough for phone cameras
+function billQrText(d) {
+  const total = Math.max(0, d.subtotal - d.discount);
+  const its = d.items.slice(0, 6).map(i => i.name + ' ' + i.qty + i.unit + 'x' + i.rate).join(', ')
+    + (d.items.length > 6 ? ' +' + (d.items.length - 6) : '');
+  return 'MBILL - ' + (d.shopName || 'Vegetable Shop') + '\n'
+    + 'Inv ' + d.no + (d.rev ? '-R' + d.rev : '') + ' - ' + d.date + (d.custName ? ' - ' + d.custName : '') + '\n'
+    + its + '\n'
+    + 'Total ' + pdfMoney(total) + ' - Code ' + (d.verify || '');
+}
+
+// draw a QR code into the PDF at (x, y) with the given mm size
+function drawQr(doc, data, x, y, size) {
+  try {
+    const qr = qrcode(0, 'L'); // low ECC → fewer modules → bigger squares, easier to scan
+    qr.addData(data);
+    qr.make();
+    const n = qr.getModuleCount(), s = size / n;
+    doc.setFillColor(255, 255, 255);
+    doc.rect(x - 1.5, y - 1.5, size + 3, size + 3, 'F'); // quiet zone
+    doc.setFillColor(0, 0, 0);
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++)
+      if (qr.isDark(r, c)) doc.rect(x + c * s, y + r * s, s + 0.05, s + 0.05, 'F');
+  } catch (e) { /* QR optional — skip if the lib isn't loaded */ }
+}
+
+// same QR as a canvas for the review page
+function qrCanvas(data, px) {
+  const qr = qrcode(0, 'M');
+  qr.addData(data);
+  qr.make();
+  const n = qr.getModuleCount(), k = Math.max(1, Math.floor(px / n));
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = n * k;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  g.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++)
+    if (qr.isDark(r, c)) g.fillRect(c * k, r * k, k, k);
+  return cv;
 }
 
 async function activate() {

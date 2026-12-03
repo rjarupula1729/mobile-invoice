@@ -838,3 +838,6 @@ input:focus, select:focus {
 }
 
 
+.r-verify{margin:8px 0;text-align:center}
+.r-verify canvas{width:56px;height:56px;image-rendering:pixelated}
+.r-verify-cap{font-size:8px;color:#666;margin-top:2px}

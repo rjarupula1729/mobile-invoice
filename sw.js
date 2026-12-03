@@ -1,9 +1,10 @@
-const CACHE = 'mobile-invoice-v1.2';
+const CACHE = 'mobile-invoice-v1.3';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './qrcode.js',
   './jspdf.umd.min.js',
   './manifest.json',
   './icon.svg'
