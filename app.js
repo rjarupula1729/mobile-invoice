@@ -519,7 +519,7 @@ function buildPdf(d) {
     }
   }
 
-  const cust = (d.custName || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const cust = (d.custName || '').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, '-').replace(/^-+|-+$/g, '');
   const no = d.no + (d.rev ? '-R' + d.rev : '');
   const fileName = (cust ? cust + '-' : '') + 'invoice-' + no + '.pdf';
   return { blob: doc.output('blob'), fileName, doc };
@@ -1704,7 +1704,7 @@ function buildCustomerLedgerPdf(custName) {
   rule();
   font('normal', 8);
   text(PDF_FOOTER, W / 2, 288, { align: 'center' });
-  const cust = custName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const cust = custName.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, '-').replace(/^-+|-+$/g, '');
   return { doc, fileName: (cust || 'customer') + '-ledger.pdf', bills: bills.length };
 }
 
