@@ -2155,10 +2155,26 @@ function smartText(doc, str, x, y, o) {
   doc.addImage(cv.toDataURL('image/png'), 'PNG', dx, top, wMm, hMm);
 }
 
+// preload + rasterize the app icon once — stamped at the center of every QR (ECC 'H' keeps it scannable)
+let logoImg = null, logoPng = null;
+(function () {
+  const img = new Image();
+  img.onload = () => {
+    logoImg = img;
+    try {
+      const c = document.createElement('canvas');
+      c.width = c.height = 256;
+      c.getContext('2d').drawImage(img, 0, 0, 256, 256);
+      logoPng = c.toDataURL('image/png');
+    } catch (e) { /* logo optional */ }
+  };
+  img.src = 'icon.svg';
+})();
+
 // draw a QR code into the PDF at (x, y) with the given mm size
 function drawQr(doc, data, x, y, size) {
   try {
-    const qr = qrcode(0, 'L'); // low ECC → fewer modules → bigger squares, easier to scan
+    const qr = qrcode(0, 'H'); // high ECC → center logo can be stamped and the QR still scans
     qr.addData(data);
     qr.make();
     const n = qr.getModuleCount(), s = size / n;
@@ -2167,12 +2183,19 @@ function drawQr(doc, data, x, y, size) {
     doc.setFillColor(0, 0, 0);
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++)
       if (qr.isDark(r, c)) doc.rect(x + c * s, y + r * s, s + 0.05, s + 0.05, 'F');
+    if (logoPng) {
+      const box = size * 0.22, pad = size * 0.035;
+      const lx = x + (size - box) / 2, ly = y + (size - box) / 2;
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(lx - pad, ly - pad, box + 2 * pad, box + 2 * pad, 1.6, 1.6, 'F');
+      doc.addImage(logoPng, 'PNG', lx, ly, box, box);
+    }
   } catch (e) { /* QR optional — skip if the lib isn't loaded */ }
 }
 
-// same QR as a canvas for the review page
+// same QR as a canvas for the review page / print slip
 function qrCanvas(data, px) {
-  const qr = qrcode(0, 'M');
+  const qr = qrcode(0, 'H');
   qr.addData(data);
   qr.make();
   const n = qr.getModuleCount(), k = Math.max(1, Math.floor(px / n));
@@ -2183,6 +2206,14 @@ function qrCanvas(data, px) {
   g.fillStyle = '#000';
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++)
     if (qr.isDark(r, c)) g.fillRect(c * k, r * k, k, k);
+  if (logoImg) {
+    const box = Math.round(cv.width * 0.22), pad = Math.round(cv.width * 0.035);
+    const lx = (cv.width - box) / 2, ly = (cv.height - box) / 2;
+    g.fillStyle = '#fff';
+    if (g.roundRect) { g.beginPath(); g.roundRect(lx - pad, ly - pad, box + 2 * pad, box + 2 * pad, pad * 2); g.fill(); }
+    else g.fillRect(lx - pad, ly - pad, box + 2 * pad, box + 2 * pad);
+    g.drawImage(logoImg, lx, ly, box, box);
+  }
   return cv;
 }
 

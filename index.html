@@ -15,7 +15,7 @@
 </head>
 <body>
   <header class="app-header">
-    <h1>🧾 Mbill <span id="appVer" class="ver"></span></h1>
+    <h1><img src="icon.svg" class="brand-icon" alt=""> Mbill <span id="appVer" class="ver"></span></h1>
     <button id="profileBtn" class="profile-btn" type="button" title="Profile" aria-label="Profile">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
     </button>
@@ -319,7 +319,7 @@
   <!-- First run: guest welcome -->
   <div id="authScreen" class="lock-screen hidden">
     <div class="lock-card">
-      <div class="lock-app">🧾 Mbill</div>
+      <div class="lock-app"><img src="icon.svg" class="lock-icon" alt=""> Mbill</div>
       <div class="lock-sub">Billing, made simple</div>
       <button id="guestBtn" class="btn btn-primary btn-full" type="button">Continue as Guest</button>
     </div>
@@ -328,7 +328,7 @@
   <!-- Activation lock -->
   <div id="lockScreen" class="lock-screen hidden">
     <div class="lock-card">
-      <div class="lock-app">🧾 Mbill</div>
+      <div class="lock-app"><img src="icon.svg" class="lock-icon" alt=""> Mbill</div>
       <div class="lock-sub">Enter access key to activate</div>
       <input id="licenseKey" type="password" placeholder="VEG-XXXX-XXXX" autocomplete="off" spellcheck="false">
       <button id="activateBtn" class="btn btn-primary btn-full" type="button">Activate</button>
