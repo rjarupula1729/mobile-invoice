@@ -365,7 +365,7 @@ function buildPdf(d) {
   function layout(doc, draw) {
     let y = 22;
     const font = (style, size) => { doc.setFont('helvetica', style); doc.setFontSize(size); };
-    const text = (t, x, yy, o) => { if (draw) doc.text(t, x, yy, o); };
+    const text = (t, x, yy, o) => { if (draw) smartText(doc, t, x, yy, o); };
     const page = h => { if (draw && y + h > BOTTOM) { doc.addPage(); y = 18; } };
     const rule = () => {
       if (draw) { doc.setDrawColor(170); doc.setLineWidth(0.3); doc.line(M, y, W - M, y); }
@@ -1353,7 +1353,7 @@ function buildCustomerReportPdf() {
 
   let y = 20;
   const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
-  const text = (t, x, yy, o) => doc.text(t, x, yy, o);
+  const text = (t, x, yy, o) => smartText(doc, t, x, yy, o);
   const page = h => { if (y + h > BOTTOM) { doc.addPage(); y = 18; } };
   const rule = () => {
     doc.setDrawColor(170); doc.setLineWidth(0.3); doc.line(M, y, W - M, y);
@@ -1492,7 +1492,7 @@ function buildRateCardPdf() {
   function layout(doc, draw) {
     let y = 8;
     const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
-    const text = (t, x, yy, o) => { if (draw) doc.text(t, x, yy, o); };
+    const text = (t, x, yy, o) => { if (draw) smartText(doc, t, x, yy, o); };
     const dash = () => {
       if (draw) {
         doc.setLineDashPattern([0.8, 0.8], 0);
@@ -1642,7 +1642,7 @@ function buildCustomerLedgerPdf(custName) {
   const BOTTOM = 272;
   let y = 20;
   const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
-  const text = (t, x, yy, o) => doc.text(t, x, yy, o);
+  const text = (t, x, yy, o) => smartText(doc, t, x, yy, o);
   const rule = () => {
     doc.setDrawColor(170); doc.setLineWidth(0.3); doc.line(M, y, W - M, y);
     y += 5;
@@ -1755,7 +1755,7 @@ function buildDayReportPdf() {
   function layout(doc, draw) {
     let y = 8;
     const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
-    const text = (t, x, yy, o) => { if (draw) doc.text(t, x, yy, o); };
+    const text = (t, x, yy, o) => { if (draw) smartText(doc, t, x, yy, o); };
     const dash = () => {
       if (draw) {
         doc.setLineDashPattern([0.8, 0.8], 0);
@@ -1833,7 +1833,7 @@ function buildStockReportPdf() {
   const BOTTOM = 272; // keep clear of the pinned footer band
   let y = 20;
   const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
-  const text = (t, x, yy, o) => doc.text(t, x, yy, o);
+  const text = (t, x, yy, o) => smartText(doc, t, x, yy, o);
   const page = h => { if (y + h > BOTTOM) { doc.addPage(); y = 18; } };
   const rule = () => {
     doc.setDrawColor(170); doc.setLineWidth(0.3); doc.line(M, y, W - M, y);
@@ -1900,7 +1900,7 @@ function buildMonthReportPdf() {
   const BOTTOM = 272;
   let y = 20;
   const font = (st, sz) => { doc.setFont('helvetica', st); doc.setFontSize(sz); };
-  const text = (t, x, yy, o) => doc.text(t, x, yy, o);
+  const text = (t, x, yy, o) => smartText(doc, t, x, yy, o);
   const rule = () => {
     doc.setDrawColor(170); doc.setLineWidth(0.3); doc.line(M, y, W - M, y);
     y += 5;
@@ -2086,7 +2086,10 @@ function drawSeal(doc, d, sx, sy) {
   const arcLen = rt * (a1 - a0) * Math.PI / 180;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(Math.min(6.5, arcLen / (n * 0.24))); // shrink to fit the arc
-  for (let i = 0; i < n; i++) {
+  if (hasUniText(nm)) { // shaped script can't arc per-char — straight line inside the ring
+    doc.setTextColor(20, 60, 170);
+    smartText(doc, nm, sx, sy - 4, { align: 'center', baseline: 'middle' });
+  } else for (let i = 0; i < n; i++) {
     const th = (a0 + (a1 - a0) * (n === 1 ? 0.5 : i / (n - 1)));
     const rad = th * Math.PI / 180;
     doc.text(nm[i], sx + rt * Math.cos(rad), sy + rt * Math.sin(rad),
@@ -2105,6 +2108,51 @@ function drawSeal(doc, d, sx, sy) {
   doc.text('·', sx - rt, sy, { align: 'center', baseline: 'middle' });
   try { doc.setGState(new doc.GState({ opacity: 1 })); } catch (e) { /* older jsPDF */ }
   doc.setTextColor(0, 0, 0);
+}
+
+// text that needs script shaping (Telugu, Hindi, …) — jsPDF's fonts are Latin-only,
+// so the browser's canvas renders it (proper shaping) and it's drawn in as an image
+function hasUniText(s) {
+  return /[^\x00-\xFF]/.test(Array.isArray(s) ? s.join('') : String(s));
+}
+
+function smartText(doc, str, x, y, o) {
+  if (Array.isArray(str)) { // splitTextToSize output — draw line by line
+    const lh = doc.getLineHeight();
+    str.forEach((l, i) => smartText(doc, l, x, y + i * lh, o));
+    return;
+  }
+  if (!hasUniText(str)) { doc.text(str, x, y, o); return; }
+  str = String(str);
+  const S = 4, pt2px = 96 / 72, mmPerPx = 25.4 / 96;
+  const pt = doc.getFontSize ? doc.getFontSize() : 10;
+  let bold = false;
+  try { bold = (doc.internal.getFont().fontStyle || '').toLowerCase() === 'bold'; } catch (e) {}
+  let color = '#000000';
+  try {
+    const c = doc.getTextColor();
+    if (typeof c === 'string') color = c[0] === '#' ? c : '#000000';
+  } catch (e) {}
+  const px = pt * pt2px * S;
+  const cv = document.createElement('canvas');
+  const g = cv.getContext('2d');
+  g.font = (bold ? 'bold ' : '') + px + 'px system-ui, sans-serif';
+  const m = g.measureText(str);
+  const asc = m.actualBoundingBoxAscent || px * 0.8;
+  const desc = m.actualBoundingBoxDescent || px * 0.25;
+  cv.width = Math.max(1, Math.ceil(m.width));
+  cv.height = Math.max(1, Math.ceil(asc + desc));
+  g.font = (bold ? 'bold ' : '') + px + 'px system-ui, sans-serif';
+  g.textBaseline = 'alphabetic';
+  g.fillStyle = color;
+  g.fillText(str, 0, asc);
+  const wMm = cv.width / S * mmPerPx, hMm = cv.height / S * mmPerPx;
+  const ascMm = asc / S * mmPerPx;
+  let dx = x;
+  if (o && o.align === 'center') dx = x - wMm / 2;
+  else if (o && o.align === 'right') dx = x - wMm;
+  const top = (o && o.baseline === 'middle') ? y - hMm / 2 : y - ascMm;
+  doc.addImage(cv.toDataURL('image/png'), 'PNG', dx, top, wMm, hMm);
 }
 
 // draw a QR code into the PDF at (x, y) with the given mm size
