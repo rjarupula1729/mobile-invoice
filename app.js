@@ -520,7 +520,8 @@ function buildPdf(d) {
   }
 
   const cust = (d.custName || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  const fileName = (cust ? cust + '-' : '') + 'invoice.pdf';
+  const no = d.no + (d.rev ? '-R' + d.rev : '');
+  const fileName = (cust ? cust + '-' : '') + 'invoice-' + no + '.pdf';
   return { blob: doc.output('blob'), fileName, doc };
 }
 
