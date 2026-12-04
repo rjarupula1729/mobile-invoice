@@ -19,7 +19,7 @@ const VEGETABLES = [
 const LS = {
   settings: 'ci_settings', draft: 'ci_draft', counter: 'ci_counter',
   customVeg: 'ci_custom_veg', sales: 'ci_sales', rates: 'ci_rates',
-  license: 'ci_license', hiddenVeg: 'ci_hidden_veg', auth: 'ci_auth'
+  license: 'ci_license', hiddenVeg: 'ci_hidden_veg', auth: 'ci_auth', licUntil: 'ci_lic_until'
 };
 
 let settings = { shopName: '', shopOwner: '', shopTagline: '', shopTagline2: '', shopAddress: '', shopPhone: '', currency: 'Rs' };
@@ -154,6 +154,11 @@ function renderSettings() {
   $('shopPhone').value = settings.shopPhone;
   $('currency').value = settings.currency;
   $('pmShop').textContent = settings.shopName || 'No shop name set';
+  const lic = localStorage.getItem(LS.license);
+  const until = localStorage.getItem(LS.licUntil);
+  $('pmLic').textContent = lic && lic !== 'ok'
+    ? 'Lic: ' + lic.slice(0, 4) + (until ? ' · till ' + fmtDate(until) : '')
+    : '';
 }
 
 function renderItems() {
@@ -486,47 +491,7 @@ function buildPdf(d) {
       revLines.forEach(r => { text(r, M, y); y += 5; });
     }
 
-    // round seal — shop name curved around the ring, like a rubber stamp
-    if (draw) {
-      const sx = W / 2 + 10, sy = y - 12, sr = 16, rt = sr - 2.6;
-      try { doc.setGState(new doc.GState({ opacity: 0.55 })); } catch (e) { /* older jsPDF */ }
-      doc.setDrawColor(20, 60, 170);
-      doc.setLineWidth(0.7); doc.circle(sx, sy, sr);
-      doc.setLineWidth(0.3); doc.circle(sx, sy, sr - 5.2);
-      doc.setTextColor(20, 60, 170);
-      const nm = sealName(d.shopName), n = nm.length;
-      const a0 = 195, a1 = 345; // name arc across the top, left → right
-      const arcLen = rt * (a1 - a0) * Math.PI / 180;
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(Math.min(6.5, arcLen / (n * 0.24))); // shrink to fit the arc
-      for (let i = 0; i < n; i++) {
-        const th = (a0 + (a1 - a0) * (n === 1 ? 0.5 : i / (n - 1)));
-        const rad = th * Math.PI / 180;
-        doc.text(nm[i], sx + rt * Math.cos(rad), sy + rt * Math.sin(rad),
-          { align: 'center', baseline: 'middle', angle: 270 - th });
-      }
-      if (d.shopPhone) { // phone straight across the inner circle
-        const ph = String(d.shopPhone);
-        doc.setFontSize(7);
-        const pw = doc.getTextWidth(ph), innerW = 2 * (sr - 5.2) - 3;
-        if (pw > innerW) doc.setFontSize(7 * innerW / pw);
-        doc.text(ph, sx, sy, { align: 'center', baseline: 'middle' });
-      }
-      // side dots marking the ends of the name arc
-      doc.setFontSize(7);
-      doc.text('·', sx + rt, sy, { align: 'center', baseline: 'middle' });
-      doc.text('·', sx - rt, sy, { align: 'center', baseline: 'middle' });
-      try { doc.setGState(new doc.GState({ opacity: 1 })); } catch (e) { /* older jsPDF */ }
-      doc.setTextColor(0, 0, 0);
-    }
-
-    const qrOk = !!(d.verify && typeof qrcode === 'function');
-    if (y > (qrOk ? 238 : 268)) doc.addPage();
-    if (qrOk) {
-      drawQr(doc, billQrText(d), W - M - 28, 242, 28);
-      font('normal', 7.5);
-      text('Scan to verify · ' + d.verify, W - M - 12, 272.5, { align: 'center' });
-    }
+    if (y > 268) doc.addPage();
     y = 276; // pin the closing block to the page bottom
     rule();
     font('normal', 9.5);
@@ -537,6 +502,22 @@ function buildPdf(d) {
 
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
   layout(doc, true);
+
+  // seal left of the verify QR — stamped bottom-right on EVERY page
+  stampPdfQr(doc, billQrText(d), d.verify);
+  if (d.voided) { // re-shared voided bill — mark it clearly
+    const H = doc.internal.pageSize.getHeight();
+    for (let i = 1; i <= doc.getNumberOfPages(); i++) {
+      doc.setPage(i);
+      try { doc.setGState(new doc.GState({ opacity: 0.18 })); } catch (e) { /* older jsPDF */ }
+      doc.setTextColor(190, 30, 30);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(64);
+      doc.text('VOID', W / 2, H / 2, { align: 'center', angle: 45 });
+      try { doc.setGState(new doc.GState({ opacity: 1 })); } catch (e) { /* older jsPDF */ }
+      doc.setTextColor(0, 0, 0);
+    }
+  }
 
   const cust = (d.custName || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   const fileName = (cust ? cust + '-' : '') + 'invoice.pdf';
@@ -567,6 +548,7 @@ function showReview(d) {
   h += '<div class="r-dash"></div>';
   h += '<div class="r-row"><span>Invoice: ' + esc(d.no + (d.rev ? '-R' + d.rev : '')) + '</span><span>' + esc(d.date) + '</span></div>';
   if (d.custName) h += '<div>Customer: ' + esc(d.custName) + '</div>';
+  if (d.voided) h += '<div class="r-void">VOID — bill cancelled</div>';
   h += '<div class="r-dash"></div>';
   h += '<table class="grid"><tr><th>No</th><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amt</th></tr>';
   d.items.forEach((it, i) => {
@@ -610,9 +592,9 @@ function showReview(d) {
   }
   sealChars += '<i style="transform:translate(-50%,-50%) rotate(90deg) translateY(-31px)">·</i>'
     + '<i style="transform:translate(-50%,-50%) rotate(270deg) translateY(-31px)">·</i>';
-  h += '<div class="r-stampwrap"><div class="r-stamp" style="font-size:' + sealFs.toFixed(1) + 'px">' + sealChars + '</div></div>';
-  h += '<div id="rVerify"></div>';
-  h += '<div class="r-foot"><div class="r-dash"></div>'
+  h += '<div class="r-foot"><div class="r-stampline">'
+    + '<div class="r-stampwrap"><div class="r-stamp" style="font-size:' + sealFs.toFixed(1) + 'px">' + sealChars + '</div></div>'
+    + '<div id="rVerify"></div></div><div class="r-dash"></div>'
     + '<div class="r-thanks">Thank you! Visit again.</div>'
     + '<div class="r-thanks">' + PDF_FOOTER + '</div></div>';
 
@@ -634,6 +616,57 @@ function showReview(d) {
 
 function hideReview() {
   $('reviewModal').classList.add('hidden');
+}
+
+/* ---------- thermal-roll print receipt (80mm) ---------- */
+
+// compact single-column slip for roll printers — shown only in @media print
+function printSlipHtml(d) {
+  const total = Math.max(0, d.subtotal - d.discount);
+  const dash = '<div class="ps-dash">--------------------------------</div>';
+  const row = (l, r, cls) => '<div class="ps-row ' + (cls || '') + '"><span>' + l + '</span><span>' + r + '</span></div>';
+  let h = '<div class="ps-shop">' + esc(d.shopName) + '</div>';
+  if (d.shopTagline) h += '<div class="ps-sub">' + esc(d.shopTagline) + '</div>';
+  if (d.shopAddress) h += '<div class="ps-sub">' + esc(d.shopAddress) + '</div>';
+  if (d.shopPhone) h += '<div class="ps-sub">Cell: ' + esc(d.shopPhone) + '</div>';
+  h += dash;
+  h += row('Inv ' + esc(d.no + (d.rev ? '-R' + d.rev : '')), esc(d.date));
+  if (d.custName) h += row('Cust', esc(d.custName));
+  if (d.voided) h += '<div class="ps-void">VOID — cancelled</div>';
+  h += dash;
+  d.items.forEach(it => {
+    h += '<div class="ps-item">' + esc(it.name) + '</div>'
+      + row('&nbsp;&nbsp;' + it.qty + ' ' + esc(it.unit) + ' x ' + it.rate.toFixed(2), (it.qty * it.rate).toFixed(2));
+  });
+  h += dash;
+  h += row('Subtotal', d.subtotal.toFixed(2));
+  if (d.discount > 0) h += row('Discount', '-' + d.discount.toFixed(2));
+  h += row('TOTAL', total.toFixed(2), 'ps-total');
+  if (d.cash > 0) {
+    h += row('Cash', d.cash.toFixed(2));
+    if (d.cash - total > 0) h += row('Balance', (d.cash - total).toFixed(2));
+  }
+  if (d.credit) h += row('UDHAAR DUE', Math.max(0, total - (d.cash || 0)).toFixed(2), 'ps-total');
+  (d.edits || []).forEach((ed, i) => h += row('Rev R' + (i + 1), esc(ed.remark || '')));
+  h += dash;
+  if (d.verify && typeof qrcode === 'function') {
+    h += '<img class="ps-qr" alt="verify QR" src="' + qrCanvas(billQrText(d), 72).toDataURL() + '">'
+      + '<div class="ps-sub">Scan to verify · ' + esc(d.verify) + '</div>';
+  }
+  h += '<div class="ps-sub">Thank you! Visit again.</div>';
+  return h;
+}
+
+async function printBill(d) {
+  if (!d.items.length) { toast('Add at least one item to the bill first.'); return; }
+  if (!d.verify) { // preview of an unbilled bill — compute the code like the review does
+    try {
+      d = { ...d, verify: await billVerify({ no: d.no, rev: d.rev, iso: d.iso || todayIso(),
+        cust: d.custName, items: d.items, total: Math.max(0, d.subtotal - d.discount) }) };
+    } catch (e) { /* print without the QR if hashing fails */ }
+  }
+  $('printSlip').innerHTML = printSlipHtml(d);
+  window.print();
 }
 
 function openPdf(d) {
@@ -754,7 +787,8 @@ function archiveCurrent() {
     cash: d.cash,
     total: Math.max(0, d.subtotal - d.discount),
     credit: !!d.credit,
-    settled: false
+    settled: false,
+    at: Date.now()
   };
   sales.push(b);
   stampVerify(b);
@@ -818,6 +852,29 @@ function confirmBill() {
     $('cashModal').classList.remove('hidden');
     return;
   }
+  // double-tap guard — same items + total archived moments ago → probably accidental
+  const edited = !!editingSale;
+  if (!edited) {
+    const willArchive = !billRecorded || (lastArchived && billChanged(d, lastArchived));
+    if (willArchive) {
+      const sig = d.items.map(it => it.name + it.qty + it.unit + it.rate).join('|');
+      const dup = sales.find(b => !b.voided && b.at && Date.now() - b.at < 120000 && b.total === billTotal
+        && b.items.map(it => it.name + it.qty + it.unit + it.rate).join('|') === sig);
+      if (dup) {
+        const secs = Math.round((Date.now() - dup.at) / 1000);
+        dupPending = d;
+        $('dupMsg').innerHTML = 'Same as bill <b>#' + esc(billNo(dup)) + '</b> saved '
+          + (secs < 90 ? secs + 's' : 'about 1 min') + ' ago — ' + esc(money(dup.total)) + '.<br>Bill it again?';
+        $('dupModal').classList.remove('hidden');
+        return;
+      }
+    }
+  }
+  commitBill(d);
+}
+
+let dupPending = null;
+function commitBill(d) {
   const edited = !!editingSale;
   if (edited) {
     updateSale(editingSale, d);
@@ -845,7 +902,7 @@ function confirmBill() {
 
 function todayItemSummary() {
   const agg = {};
-  sales.filter(s => s.iso === todayIso()).forEach(b => b.items.forEach(it => {
+  sales.filter(s => s.iso === todayIso() && !s.voided).forEach(b => b.items.forEach(it => {
     const k = it.name.toLowerCase() + '|' + it.unit;
     if (!agg[k]) agg[k] = { name: it.name, unit: it.unit, qty: 0, amt: 0 };
     agg[k].qty += it.qty;
@@ -855,18 +912,19 @@ function todayItemSummary() {
 }
 
 function renderToday() {
-  const t = sales.filter(s => s.iso === todayIso());
+  const t = sales.filter(s => s.iso === todayIso() && !s.voided);
   $('todayCount').textContent = t.length + (t.length === 1 ? ' bill' : ' bills');
   $('todayTotal').textContent = t.length ? money(t.reduce((s, b) => s + b.total, 0)) : '';
 
   const bl = $('billsToday');
   bl.innerHTML = '';
-  t.slice().reverse().forEach(b => { // newest first
+  sales.filter(s => s.iso === todayIso()).slice().reverse().forEach(b => { // newest first — voided kept visible for the audit trail
     const row = document.createElement('div');
-    row.className = 'bill-row';
+    row.className = 'bill-row' + (b.voided ? ' voided' : '');
     const n = document.createElement('span');
     n.textContent = '#' + billNo(b) + (b.cust ? ' · ' + b.cust : '');
-    if (b.credit && !b.settled) n.innerHTML += ' <span class="due-amt">due</span>';
+    if (b.voided) n.innerHTML += ' <span class="void-tag">VOID</span>';
+    else if (b.credit && !b.settled) n.innerHTML += ' <span class="due-amt">due</span>';
     const tm = document.createElement('span');
     tm.className = 't';
     tm.textContent = b.time;
@@ -879,20 +937,23 @@ function renderToday() {
     sh.title = 'Share bill #' + b.no;
     sh.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>';
     sh.addEventListener('click', e => { e.stopPropagation(); sharePdf(saleToInvoiceData(b)); });
-    const ed = document.createElement('button');
-    ed.className = 'remove-btn edit-btn';
-    ed.type = 'button';
-    ed.textContent = '✎';
-    ed.title = 'Edit bill #' + b.no;
-    ed.addEventListener('click', e => { e.stopPropagation(); editBill(b); });
-    const rm = document.createElement('button');
-    rm.className = 'remove-btn';
-    rm.type = 'button';
-    rm.textContent = '×';
-    rm.title = 'Delete bill #' + b.no;
-    rm.addEventListener('click', e => { e.stopPropagation(); deleteBill(b, rm); });
     row.addEventListener('click', () => showReview(saleToInvoiceData(b)));
-    row.append(n, tm, a, sh, ed, rm);
+    if (b.voided) { row.append(n, tm, a, sh); }
+    else {
+      const ed = document.createElement('button');
+      ed.className = 'remove-btn edit-btn';
+      ed.type = 'button';
+      ed.textContent = '✎';
+      ed.title = 'Edit bill #' + b.no;
+      ed.addEventListener('click', e => { e.stopPropagation(); editBill(b); });
+      const rm = document.createElement('button');
+      rm.className = 'remove-btn';
+      rm.type = 'button';
+      rm.textContent = '×';
+      rm.title = 'Void bill #' + b.no;
+      rm.addEventListener('click', e => { e.stopPropagation(); deleteBill(b, rm); });
+      row.append(n, tm, a, sh, ed, rm);
+    }
     bl.appendChild(row);
   });
 
@@ -997,7 +1058,7 @@ function addRate() {
 
 // A4-style customer analysis page — full-width table like the invoice preview
 function showAnalysis() {
-  const all = sales.slice().sort((a, b) =>
+  const all = sales.filter(x => !x.voided).sort((a, b) =>
     b.iso === a.iso ? String(b.time || '').localeCompare(a.time || '') : b.iso.localeCompare(a.iso));
   if (!all.length) { toast('No bills recorded yet.'); return; }
   const CAP = 300;
@@ -1049,7 +1110,7 @@ function hideAnalysis() {
 
 function histBills() {
   const m = $('histMonth').value;
-  return m ? sales.filter(b => b.iso.slice(0, 7) === m) : [];
+  return m ? sales.filter(b => b.iso.slice(0, 7) === m && !b.voided) : [];
 }
 
 function renderHistSummary() {
@@ -1081,7 +1142,8 @@ function saleToInvoiceData(b) {
     discount: b.discount || 0,
     cash: b.cash || 0,
     subtotal: b.subtotal,
-    credit: !!b.credit
+    credit: !!b.credit,
+    voided: !!b.voided
   };
 }
 
@@ -1107,7 +1169,7 @@ function editBill(b) {
 function settleDue(name) {
   const k = name.trim().toLowerCase();
   sales.forEach(b => {
-    if ((b.cust || '').trim().toLowerCase() === k && b.credit && !b.settled) {
+    if ((b.cust || '').trim().toLowerCase() === k && b.credit && !b.settled && !b.voided) {
       b.settled = true;
       // repay date = whatever the home date field says, else real today
       b.settledOn = $('invoiceDate').value || todayIso();
@@ -1119,18 +1181,19 @@ function settleDue(name) {
   toast('Udhaar marked paid.');
 }
 
-// two-tap delete — native confirm() is unreliable inside PWAs
+// two-tap void — keeps the bill on record for the audit trail (native confirm() is unreliable in PWAs)
 function deleteBill(b, btn) {
   if (btn && !btn.dataset.arm) {
     btn.dataset.arm = '1';
-    toast('Tap × again to delete bill #' + b.no);
+    toast('Tap × again to void bill #' + b.no + ' — it stays on record');
     setTimeout(() => { delete btn.dataset.arm; }, 3000);
     return;
   }
-  sales = sales.filter(s => s !== b);
+  b.voided = true;
+  b.voidedOn = todayIso();
   saveSales();
   renderToday();
-  setStatus('Bill #' + b.no + ' deleted.', 'ok');
+  setStatus('Bill #' + b.no + ' voided — kept on record.', 'ok');
 }
 
 // cumulative per-customer totals across stored sales (~90 days)
@@ -1138,7 +1201,7 @@ function customerSummary() {
   const agg = {};
   sales.forEach(b => {
     const name = (b.cust || '').trim();
-    if (!name) return;
+    if (!name || b.voided) return;
     const k = name.toLowerCase();
     if (!agg[k]) agg[k] = { name, bills: 0, total: 0, due: 0, creditCount: 0, repayDays: 0, items: {}, last: '' };
     const a = agg[k];
@@ -1150,7 +1213,10 @@ function customerSummary() {
       const end = b.settled ? (b.settledOn || b.iso)
                           : ($('invoiceDate').value || todayIso());
       a.repayDays += Math.max(0, Math.round((new Date(end) - new Date(b.iso)) / 864e5));
-      if (!b.settled) a.due += Math.max(0, b.total - (b.cash || 0));
+      if (!b.settled) {
+        a.due += Math.max(0, b.total - (b.cash || 0));
+        if (!a.dueFrom || b.iso < a.dueFrom) a.dueFrom = b.iso; // oldest unpaid udhaar
+      }
     }
     if (b.iso > a.last) a.last = b.iso;
     b.items.forEach(it => {
@@ -1161,6 +1227,13 @@ function customerSummary() {
     });
   });
   return Object.values(agg).sort((x, y) => y.total - x.total);
+}
+
+// days the customer's oldest unpaid udhaar has been outstanding
+function dueAge(c) {
+  if (!c.dueFrom) return 0;
+  const now = $('invoiceDate').value || todayIso();
+  return Math.max(0, Math.round((new Date(now) - new Date(c.dueFrom)) / 864e5));
 }
 
 // trust score from repayment speed — green ≤2d, amber ≤7d, red beyond
@@ -1194,6 +1267,14 @@ function renderCustomers() {
     const meta = document.createElement('span');
     meta.className = 't';
     meta.textContent = c.bills + ' bills · ' + fmtDate(c.last);
+    if (c.due) { // aging of the oldest unpaid udhaar
+      const age = dueAge(c);
+      const ag = document.createElement('span');
+      ag.className = 'age-chip ' + (age > 15 ? 'bad' : age > 7 ? 'warn' : 'ok');
+      ag.textContent = age + 'd due';
+      ag.title = 'Oldest unpaid udhaar is ' + age + ' day' + (age === 1 ? '' : 's') + ' old';
+      meta.append(' ', ag);
+    }
     const a = document.createElement('span');
     a.className = 'a' + (c.due ? ' due-amt' : '');
     a.textContent = money(c.due || c.total);
@@ -1231,7 +1312,7 @@ function renderCustomers() {
       const dueLine = document.createElement('div');
       dueLine.className = 'sold-row';
       const dl = document.createElement('span');
-      dl.innerHTML = '<b class="due-amt">Udhaar due</b>';
+      dl.innerHTML = '<b class="due-amt">Udhaar due · pending ' + dueAge(c) + 'd</b>';
       const dv = document.createElement('span');
       dv.className = 'a due-amt';
       dv.textContent = money(c.due);
@@ -1260,7 +1341,7 @@ function buildCustomerReportPdf() {
   const cs = customerSummary();
   const grand = cs.reduce((s, c) => s + c.total, 0);
   const totalDue = cs.reduce((s, c) => s + c.due, 0);
-  const all = sales.slice().sort((a, b) =>
+  const all = sales.filter(x => !x.voided).sort((a, b) =>
     b.iso === a.iso ? String(b.time || '').localeCompare(a.time || '') : b.iso.localeCompare(a.iso));
 
   const { jsPDF } = window.jspdf;
@@ -1320,7 +1401,7 @@ function buildCustomerReportPdf() {
     text(pdfMoney(c.total), 165, y, { align: 'right' });
     if (c.due) {
       doc.setTextColor(192, 57, 43);
-      text(pdfMoney(c.due), W - M, y, { align: 'right' });
+      text(pdfMoney(c.due) + ' ·' + dueAge(c) + 'd', W - M, y, { align: 'right' });
       black();
     }
     y += lines.length * 4.4 + 1.6;
@@ -1459,6 +1540,10 @@ function buildRateCardPdf() {
 
 async function rateCard() {
   const { doc, fileName, count } = buildRateCardPdf();
+  if (count) {
+    const s = await reportStamp('Rate card', fmtDate(todayIso()) + ' · ' + count + ' items');
+    stampPdfQr(doc, s.text, s.code);
+  }
   if (!count) { toast('No prices yet — add items with rates first.'); return; }
   const res = await shareFile(doc.output('blob'), fileName,
     'Today\'s rate list — ' + count + ' items', '');
@@ -1471,6 +1556,8 @@ async function rateCard() {
 const BACKUP_VERSION = 1;
 
 function exportBackup() {
+  settings.lastBackup = todayIso();
+  saveAll();
   const data = {
     app: 'mobile-invoice',
     v: BACKUP_VERSION,
@@ -1539,7 +1626,7 @@ function importBackup(ev) {
 // one customer's full ledger — every billed line: bill, date, item, qty, rate, amount
 function buildCustomerLedgerPdf(custName) {
   const key = custName.trim().toLowerCase();
-  const bills = sales.filter(b => (b.cust || '').trim().toLowerCase() === key)
+  const bills = sales.filter(b => (b.cust || '').trim().toLowerCase() === key && !b.voided)
     .sort((a, b) => a.iso === b.iso ? String(a.no).localeCompare(b.no) : a.iso.localeCompare(b.iso));
   if (!bills.length) return { bills: 0 };
   const lines = [];
@@ -1623,6 +1710,8 @@ function buildCustomerLedgerPdf(custName) {
 async function customerLedger(custName) {
   const { doc, fileName, bills } = buildCustomerLedgerPdf(custName);
   if (!bills) { toast('No bills for ' + custName + ' yet.'); return; }
+  const s = await reportStamp('Customer ledger', custName + ' · ' + bills + ' bills');
+  stampPdfQr(doc, s.text, s.code);
   const res = await shareFile(doc.output('blob'), fileName,
     custName + ' — ledger · ' + bills + ' bills', '');
   if (res === 'shared') setStatus(custName + ' ledger shared.', 'ok');
@@ -1632,6 +1721,8 @@ async function customerLedger(custName) {
 async function customerReport() {
   const { doc, fileName, count } = buildCustomerReportPdf();
   if (!count) { setStatus('No named customers yet.', 'err'); return; }
+  const s = await reportStamp('Customer analysis', count + ' customers');
+  stampPdfQr(doc, s.text, s.code);
   const res = await shareFile(doc.output('blob'), fileName,
     'Customer summary — ' + count + ' customers', '');
   if (res === 'shared') setStatus('Customer summary shared.', 'ok');
@@ -1654,7 +1745,7 @@ function clearDraft() {
 }
 
 function buildDayReportPdf() {
-  const bills = sales.filter(s => s.iso === todayIso());
+  const bills = sales.filter(s => s.iso === todayIso() && !s.voided);
   const grand = bills.reduce((s, b) => s + b.total, 0);
 
   const { jsPDF } = window.jspdf;
@@ -1723,6 +1814,8 @@ function buildDayReportPdf() {
 async function dayReport() {
   const { doc, fileName, bills } = buildDayReportPdf();
   if (!bills) { setStatus('No sales recorded today yet.', 'err'); return; }
+  const s = await reportStamp('Day sales', fmtDate(todayIso()) + ' · ' + bills + ' bills');
+  stampPdfQr(doc, s.text, s.code);
   const res = await shareFile(doc.output('blob'), fileName,
     'Day sales ' + fmtDate(todayIso()) + ' — ' + bills + ' bills', '');
   if (res === 'shared') setStatus('Day sales shared.', 'ok');
@@ -1731,7 +1824,7 @@ async function dayReport() {
 
 function buildStockReportPdf() {
   const summary = todayItemSummary();
-  const bills = sales.filter(s => s.iso === todayIso());
+  const bills = sales.filter(s => s.iso === todayIso() && !s.voided);
 
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
@@ -1782,6 +1875,8 @@ function buildStockReportPdf() {
 async function stockReport() {
   const { doc, fileName, items } = buildStockReportPdf();
   if (!items) { setStatus('No sales recorded today yet.', 'err'); return; }
+  const s = await reportStamp('Stock summary', fmtDate(todayIso()) + ' · ' + items + ' items');
+  stampPdfQr(doc, s.text, s.code);
   const res = await shareFile(doc.output('blob'), fileName,
     'Stock sold summary ' + fmtDate(todayIso()) + ' — ' + items + ' items', '');
   if (res === 'shared') setStatus('Stock summary shared.', 'ok');
@@ -1863,9 +1958,37 @@ function buildMonthReportPdf() {
   return { doc, fileName: 'sales-' + m + '.pdf', bills: bills.length };
 }
 
+// same month ledger as a CSV — opens straight in Excel/Sheets
+function monthCsv() {
+  const m = $('histMonth').value;
+  const bills = histBills();
+  if (!bills.length) { toast('No sales in this month.'); return; }
+  const lines2 = [];
+  bills.forEach(b => b.items.forEach(it =>
+    lines2.push({ cust: b.cust || 'Walk-in', name: it.name, unit: it.unit, qty: it.qty, rate: it.rate, iso: b.iso, no: b.no, noTxt: billNo(b), amt: it.qty * it.rate })));
+  lines2.sort((a, b) => a.iso === b.iso ? a.no - b.no : a.iso.localeCompare(b.iso));
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const rows = ['"Customer","Item","Unit","Qty","Rate","Date","Bill","Amount"'];
+  lines2.forEach(r => rows.push(
+    [r.cust, r.name, r.unit, r.qty, r.rate, fmtDate(r.iso), '#' + r.noTxt, r.amt.toFixed(2)].map(q).join(',')));
+  rows.push(',,,,,,,"TOTAL",' + q(bills.reduce((s, b) => s + b.total, 0).toFixed(2)));
+  const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv' }); // BOM so Excel reads UTF-8
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'ledger-' + m + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  setStatus('Ledger CSV downloaded.', 'ok');
+}
+
 async function monthReport() {
   const { doc, fileName, bills } = buildMonthReportPdf();
   if (!bills) { toast('No sales in this month.'); return; }
+  const s = await reportStamp('Month sales', fmtMonth($('histMonth').value) + ' · ' + bills + ' bills');
+  stampPdfQr(doc, s.text, s.code);
   const res = await shareFile(doc.output('blob'), fileName,
     'Sales ' + fmtMonth($('histMonth').value) + ' — ' + bills + ' bills', '');
   if (res === 'shared') setStatus('Month report shared.', 'ok');
@@ -1920,6 +2043,69 @@ function billQrText(d) {
     + 'TOTAL ' + pdfMoney(total) + ' - Code ' + (d.verify || '');
 }
 
+// stamp the shop seal left of the verify QR, bottom band on EVERY page
+function stampPdfQr(doc, qrText, code) {
+  if (typeof qrcode !== 'function' || !code) return;
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  const M = W > 100 ? 14 : 5;
+  const qx = W - M - 28, qy = H - 54;
+  const sx = Math.max(M + 16, qx - 28); // seal left of the QR with ~12mm gap
+  const shop = { shopName: settings.shopName, shopPhone: settings.shopPhone };
+  for (let i = 1; i <= doc.getNumberOfPages(); i++) {
+    doc.setPage(i);
+    drawSeal(doc, shop, sx, qy + 14);
+    drawQr(doc, qrText, qx, qy, 28);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.text('Scan to verify · ' + code, qx + 14, qy + 31.5, { align: 'center' });
+  }
+}
+
+// verify code + QR text for a generated report (day sales, stock, month, ...)
+async function reportStamp(kind, summary) {
+  const h = await sha256hex(settings.verifyKey + '~' + kind + '~' + summary);
+  const code = h.slice(0, 4).toUpperCase() + '-' + h.slice(4, 8).toUpperCase();
+  return {
+    code,
+    text: 'MBILL - ' + (settings.shopName || 'Vegetable Shop') + '\n'
+      + kind + ' - ' + summary + '\nCode ' + code
+  };
+}
+
+// round shop seal — name curved in the ring channel, phone across the inner circle
+function drawSeal(doc, d, sx, sy) {
+  const sr = 16, rt = sr - 2.6;
+  try { doc.setGState(new doc.GState({ opacity: 0.55 })); } catch (e) { /* older jsPDF */ }
+  doc.setDrawColor(20, 60, 170);
+  doc.setLineWidth(0.7); doc.circle(sx, sy, sr);
+  doc.setLineWidth(0.3); doc.circle(sx, sy, sr - 5.2);
+  doc.setTextColor(20, 60, 170);
+  const nm = sealName(d.shopName), n = nm.length;
+  const a0 = 195, a1 = 345; // name arc across the top, left → right
+  const arcLen = rt * (a1 - a0) * Math.PI / 180;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(Math.min(6.5, arcLen / (n * 0.24))); // shrink to fit the arc
+  for (let i = 0; i < n; i++) {
+    const th = (a0 + (a1 - a0) * (n === 1 ? 0.5 : i / (n - 1)));
+    const rad = th * Math.PI / 180;
+    doc.text(nm[i], sx + rt * Math.cos(rad), sy + rt * Math.sin(rad),
+      { align: 'center', baseline: 'middle', angle: 270 - th });
+  }
+  if (d.shopPhone) { // phone straight across the inner circle
+    const ph = String(d.shopPhone);
+    doc.setFontSize(7);
+    const pw = doc.getTextWidth(ph), innerW = 2 * (sr - 5.2) - 3;
+    if (pw > innerW) doc.setFontSize(7 * innerW / pw);
+    doc.text(ph, sx, sy, { align: 'center', baseline: 'middle' });
+  }
+  // side dots marking the ends of the name arc
+  doc.setFontSize(7);
+  doc.text('·', sx + rt, sy, { align: 'center', baseline: 'middle' });
+  doc.text('·', sx - rt, sy, { align: 'center', baseline: 'middle' });
+  try { doc.setGState(new doc.GState({ opacity: 1 })); } catch (e) { /* older jsPDF */ }
+  doc.setTextColor(0, 0, 0);
+}
+
 // draw a QR code into the PDF at (x, y) with the given mm size
 function drawQr(doc, data, x, y, size) {
   try {
@@ -1951,8 +2137,150 @@ function qrCanvas(data, px) {
   return cv;
 }
 
+/* ---------- bill verifier: scan a printed QR, check it against the sales log ---------- */
+
+// parse the fixed invoice payload: MBILL - shop\nInv 12-R1 - date - cust\nTOTAL Rs X - Code XXXX-XXXX
+function parseBillQr(text) {
+  const m = String(text || '').match(/MBILL - (.*)\nInv (.+?) - (.*)\nTOTAL [^\d]*([\d.]+) - Code ([0-9A-F]{4}-[0-9A-F]{4})/i);
+  if (!m) return null;
+  return { shop: m[1].trim(), no: m[2].trim(), total: +m[4], code: m[5].toUpperCase() };
+}
+
+let verifyStream = null, verifyRaf = 0;
+
+function stopVerifyCam() {
+  cancelAnimationFrame(verifyRaf);
+  if (verifyStream) { verifyStream.getTracks().forEach(t => t.stop()); verifyStream = null; }
+  $('verifyCam').srcObject = null;
+}
+
+async function startVerifyCam() {
+  const hint = $('verifyHint');
+  $('verifyResult').classList.add('hidden');
+  $('verifyRescan').classList.add('hidden');
+  $('verifyCam').classList.remove('hidden');
+  if (typeof jsQR !== 'function' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    hint.textContent = 'No camera on this device — type the verify code below.';
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+  } catch (e) {
+    hint.textContent = 'Camera blocked — allow camera access, or type the verify code below.';
+    return;
+  }
+  verifyStream = stream;
+  const video = $('verifyCam'), cv = $('verifyCanvas'), g = cv.getContext('2d', { willReadFrequently: true });
+  video.srcObject = stream;
+  await video.play();
+  hint.textContent = 'Point the camera at the QR on the bill.';
+  const tick = () => {
+    if (!verifyStream) return;
+    if (video.readyState === video.HAVE_ENOUGH_DATA) {
+      cv.width = video.videoWidth; cv.height = video.videoHeight;
+      g.drawImage(video, 0, 0, cv.width, cv.height);
+      const res = jsQR(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);
+      if (res && res.data) { showVerdict(res.data); return; }
+    }
+    verifyRaf = requestAnimationFrame(tick);
+  };
+  verifyRaf = requestAnimationFrame(tick);
+}
+
+function closeVerify() {
+  stopVerifyCam();
+  $('verifyModal').classList.add('hidden');
+}
+
+// compare the scanned bill against this device's sales log
+async function showVerdict(text) {
+  stopVerifyCam();
+  $('verifyCam').classList.add('hidden');
+  const out = $('verifyResult'), hint = $('verifyHint');
+  out.classList.remove('hidden', 'v-good', 'v-bad', 'v-warn');
+  $('verifyRescan').classList.remove('hidden');
+  const q = parseBillQr(text);
+  if (!q) {
+    const rep = String(text).match(/MBILL - .*\n(.+)\nCode [0-9A-F]{4}-[0-9A-F]{4}/i);
+    out.classList.add('v-warn');
+    out.innerHTML = rep
+      ? '<b>That QR is an Mbill report</b><br>' + esc(rep[1]) + ' — not a customer bill.'
+      : '<b>Not an Mbill bill</b><br><span class="small">' + esc(String(text).slice(0, 120)) + '</span>';
+    hint.textContent = 'Scan a QR printed on a customer bill.';
+    return;
+  }
+  const b = sales.find(x => billNo(x) === q.no);
+  if (!b) {
+    out.classList.add('v-warn');
+    out.innerHTML = '<b>Bill #' + esc(q.no) + ' is not on this device</b><br>'
+      + 'QR says TOTAL ' + money(q.total) + ' · code ' + q.code + '.<br>'
+      + 'It may be billed on another phone — or a forged bill.';
+    hint.textContent = 'Check the bill number against your sales history.';
+    return;
+  }
+  const real = b.verify || await billVerify(b);
+  if (b.voided) {
+    out.classList.add('v-bad');
+    out.innerHTML = '<b>✗ Bill #' + esc(billNo(b)) + ' was VOIDED</b><br>'
+      + 'Cancelled on ' + esc(fmtDate(b.voidedOn || b.iso)) + ' — not valid for payment.<br>'
+      + 'Original total was ' + money(b.total) + '.';
+    hint.textContent = '';
+    return;
+  }
+  if (real === q.code && Math.abs(b.total - q.total) < 0.005) {
+    out.classList.add('v-good');
+    out.innerHTML = '<b>✓ Genuine bill</b><br>'
+      + 'Inv #' + esc(billNo(b)) + ' · ' + esc(b.cust || 'Walk-in') + ' · ' + esc(fmtDate(b.iso)) + '<br>'
+      + 'Total <b>' + money(b.total) + '</b> — matches your record.';
+    hint.textContent = '';
+  } else {
+    out.classList.add('v-bad');
+    out.innerHTML = '<b>✗ Bill #' + esc(billNo(b)) + ' does NOT match</b><br>'
+      + 'Scanned: TOTAL ' + money(q.total) + ' · code ' + q.code + '<br>'
+      + 'Your record: TOTAL ' + money(b.total) + ' · code ' + real + '<br>'
+      + 'The printed bill was altered.';
+    hint.textContent = '';
+  }
+}
+
+// manual fallback — find a saved bill by its printed verify code
+async function verifyByCode(raw) {
+  const code = String(raw || '').trim().toUpperCase();
+  if (!/^[0-9A-F]{4}-[0-9A-F]{4}$/.test(code)) { toast('Enter the code as XXXX-XXXX.'); return; }
+  stopVerifyCam();
+  $('verifyCam').classList.add('hidden');
+  const out = $('verifyResult');
+  out.classList.remove('hidden', 'v-good', 'v-bad', 'v-warn');
+  $('verifyRescan').classList.remove('hidden');
+  const b = sales.find(x => x.verify === code);
+  if (b && b.voided) {
+    out.classList.add('v-bad');
+    out.innerHTML = '<b>✗ Code matches VOIDED bill #' + esc(billNo(b)) + '</b><br>'
+      + 'Cancelled — not valid for payment. Original total ' + money(b.total) + '.';
+    $('verifyHint').textContent = '';
+  } else if (b) {
+    out.classList.add('v-good');
+    out.innerHTML = '<b>✓ Code belongs to your bill #' + esc(billNo(b)) + '</b><br>'
+      + esc(b.cust || 'Walk-in') + ' · ' + esc(fmtDate(b.iso)) + ' · Total <b>' + money(b.total) + '</b>';
+    $('verifyHint').textContent = '';
+  } else {
+    out.classList.add('v-warn');
+    out.innerHTML = '<b>Code ' + esc(code) + ' not in your sales</b><br>The bill may be from another device — or forged.';
+    $('verifyHint').textContent = '';
+  }
+}
+
+// any typing style → canonical VEG-XXXX-XXXX (missing VEG or dashes are auto-filled)
+function normLicenseKey(raw) {
+  let v = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!v.startsWith('VEG')) v = 'VEG' + v;
+  v = v.slice(0, 11);
+  return v.length > 3 ? v.slice(0, 3) + '-' + v.slice(3).replace(/(.{4})(?=.)/g, '$1-') : v;
+}
+
 async function activate() {
-  const key = $('licenseKey').value.trim().toUpperCase().replace(/\s+/g, '');
+  const key = normLicenseKey($('licenseKey').value);
   const msg = $('lockMsg');
   if (!key) { msg.textContent = 'Enter your access key.'; return; }
   msg.textContent = 'Checking...';
@@ -1960,8 +2288,10 @@ async function activate() {
     const res = await fetch('keys.json', { cache: 'no-store' });
     const data = await res.json();
     const h = await sha256hex(key);
-    if ((data.keys || []).includes(h)) {
-      localStorage.setItem(LS.license, 'ok');
+    const sub = (data.subs || []).find(s => s.h === h);
+    if ((data.keys || []).includes(h) || sub) {
+      localStorage.setItem(LS.license, h); // store the key hash — the key itself is never kept
+      localStorage.setItem(LS.licUntil, sub ? sub.until : '');
       init();
     } else {
       msg.textContent = 'Invalid key. Check and try again.';
@@ -1988,9 +2318,57 @@ function showAuth() {
 
 /* ---------- init ---------- */
 
+// nudge to export a JSON backup — data lives only on this device
+function checkBackupReminder() {
+  const banner = $('backupBanner');
+  if (!sales.length || settings.backupNudgeOff === todayIso()) { banner.classList.add('hidden'); return; }
+  const days = settings.lastBackup
+    ? Math.round((new Date(todayIso()) - new Date(settings.lastBackup)) / 864e5) : null;
+  if (days !== null && days <= 7) { banner.classList.add('hidden'); return; }
+  $('backupMsg').textContent = days === null
+    ? 'No backup yet — your bills live only on this phone.'
+    : 'Backup is ' + days + ' days old — keep a fresh copy safe.';
+  banner.classList.remove('hidden');
+}
+
+// license state: 'ok' | 'expired' | 'none' — 'ok' value = grandfathered old activation;
+// hash licences re-check keys.json when online (revocable), stored expiry is enforced offline too
+async function licenseState() {
+  const v = localStorage.getItem(LS.license);
+  if (!v) return 'none';
+  if (v === 'ok') return 'ok';
+  const until = localStorage.getItem(LS.licUntil);
+  try {
+    const res = await fetch('keys.json', { cache: 'no-store' });
+    const data = await res.json();
+    if ((data.keys || []).includes(v)) return 'ok';
+    const sub = (data.subs || []).find(s => s.h === v);
+    if (sub) return todayIso() <= sub.until ? 'ok' : 'expired';
+    return 'none'; // revoked
+  } catch (e) {
+    if (until && todayIso() > until) return 'expired'; // offline — enforce the stored end date
+    return 'ok'; // can't verify → never block the user
+  }
+}
+
 async function init() {
   if (!localStorage.getItem(LS.auth)) { showAuth(); return; }
-  if (LICENSE_ENABLED && localStorage.getItem(LS.license) !== 'ok') {
+  // live-format the key field — dashes insert themselves as the user types
+  $('licenseKey').addEventListener('input', () => {
+    const el = $('licenseKey');
+    const f = normLicenseKey(el.value);
+    if (el.value !== f) el.value = f;
+  });
+  const lic = await licenseState();
+  if (lic === 'expired') {
+    $('lockScreen').classList.remove('hidden');
+    const u = localStorage.getItem(LS.licUntil) || '';
+    $('lockMsg').textContent = 'Access ended' + (u ? ' on ' + fmtDate(u) : '') + ' — ask your seller for a renewal key.';
+    $('activateBtn').addEventListener('click', activate);
+    $('licenseKey').addEventListener('keydown', e => { if (e.key === 'Enter') activate(); });
+    return;
+  }
+  if (LICENSE_ENABLED && lic !== 'ok') {
     $('lockScreen').classList.remove('hidden');
     $('activateBtn').addEventListener('click', activate);
     $('licenseKey').addEventListener('keydown', e => { if (e.key === 'Enter') activate(); });
@@ -2008,6 +2386,13 @@ async function init() {
   $('invoiceDate').value = todayIso();
   $('histMonth').value = todayIso().slice(0, 7);
   renderToday();
+  checkBackupReminder();
+  $('backupNow').addEventListener('click', () => { $('backupBanner').classList.add('hidden'); exportBackup(); });
+  $('backupLater').addEventListener('click', () => {
+    settings.backupNudgeOff = todayIso(); // snooze until tomorrow
+    saveAll();
+    $('backupBanner').classList.add('hidden');
+  });
 
   ['shopName', 'shopOwner', 'shopTagline', 'shopTagline2', 'shopAddress', 'shopPhone'].forEach(id =>
     $(id).addEventListener('input', () => {
@@ -2057,6 +2442,11 @@ async function init() {
     confirmBill(); // re-runs — now billed as udhaar (customer name still enforced)
   });
 
+  $('dupYes').addEventListener('click', () => {
+    $('dupModal').classList.add('hidden');
+    if (dupPending) { const p = dupPending; dupPending = null; commitBill(p); }
+  });
+  $('dupNo').addEventListener('click', () => { dupPending = null; $('dupModal').classList.add('hidden'); });
   $('saveBillBtn').addEventListener('click', confirmBill);
   // after Done→newInvoice the form is empty — still share the just-billed receipt
   $('shareBtn').addEventListener('click', () => sharePdf(items.length || !lastBilled ? invoiceData() : lastBilled));
@@ -2066,6 +2456,7 @@ async function init() {
   $('reviewClose').addEventListener('click', hideReview);
   $('reviewModal').addEventListener('click', e => { if (e.target === $('reviewModal')) hideReview(); });
   $('reviewShare').addEventListener('click', () => sharePdf(previewData || invoiceData()));
+  $('reviewPrint').addEventListener('click', () => printBill(previewData || invoiceData()));
   $('reviewOpenPdf').addEventListener('click', () => openPdf(previewData || invoiceData()));
   $('dayReportBtn').addEventListener('click', dayReport);
   $('stockReportBtn').addEventListener('click', stockReport);
@@ -2073,6 +2464,7 @@ async function init() {
   $('custReportBtn').addEventListener('click', customerReport);
   $('histMonth').addEventListener('change', renderHistSummary);
   $('histReportBtn').addEventListener('click', monthReport);
+  $('histCsvBtn').addEventListener('click', monthCsv);
   $('rateCardBtn').addEventListener('click', rateCard);
   $('rateAddBtn').addEventListener('click', addRate);
   $('rateNew').addEventListener('keydown', e => { if (e.key === 'Enter') addRate(); });
@@ -2093,6 +2485,16 @@ async function init() {
   $('analysisClose').addEventListener('click', hideAnalysis);
   $('analysisModal').addEventListener('click', e => { if (e.target === $('analysisModal')) hideAnalysis(); });
   $('analysisShare').addEventListener('click', customerReport);
+  $('verifyOpenBtn').addEventListener('click', () => {
+    $('profileMenu').classList.add('hidden');
+    $('verifyModal').classList.remove('hidden');
+    startVerifyCam();
+  });
+  $('verifyClose').addEventListener('click', closeVerify);
+  $('verifyModal').addEventListener('click', e => { if (e.target === $('verifyModal')) closeVerify(); });
+  $('verifyRescan').addEventListener('click', startVerifyCam);
+  $('verifyCodeBtn').addEventListener('click', () => verifyByCode($('verifyCodeIn').value));
+  $('verifyCodeIn').addEventListener('keydown', e => { if (e.key === 'Enter') verifyByCode($('verifyCodeIn').value); });
   $('analysisOpenPdf').addEventListener('click', () => {
     const { doc, count } = buildCustomerReportPdf();
     if (!count) { toast('No named customers yet.'); return; }
@@ -2118,8 +2520,10 @@ async function init() {
   });
 
   if ('serviceWorker' in navigator) {
-    // fresh build took over → reload once so no stale JS/HTML mix can linger
-    navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
+    // fresh build took over → offer a reload instead of forcing one mid-bill
+    navigator.serviceWorker.addEventListener('controllerchange', () =>
+      $('updateToast').classList.remove('hidden'));
+    $('updateToast').addEventListener('click', () => location.reload());
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }

@@ -1,6 +1,6 @@
 # mobile-invoice
 
-Mobile vegetable billing PWA — create invoices, share PDFs on WhatsApp, day sales and stock reports.
+Mobile billing PWA — create invoices, share PDFs on WhatsApp, day sales and stock reports.
 
 ## License keys (one-time activation)
 

@@ -1,13 +1,15 @@
-const CACHE = 'mobile-invoice-v1.3';
+const CACHE = 'mobile-invoice-v1.7';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './qrcode.js',
+  './jsqr.min.js',
   './jspdf.umd.min.js',
   './manifest.json',
-  './icon.svg'
+  './icon.svg',
+  './keys.json'
 ];
 
 self.addEventListener('install', (e) => {

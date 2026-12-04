@@ -808,7 +808,8 @@ input:focus, select:focus {
 .receipt .r-thanks { text-align: center; font-size: 11px; }
 
 /* round stamp — shop seal beside the totals */
-.receipt .r-stampwrap { display: flex; justify-content: center; margin-top: 4px; }
+.receipt .r-stampline { display: flex; align-items: flex-end; justify-content: flex-end; gap: 18px; margin-top: 14px; }
+.receipt .r-stampwrap { display: flex; }
 .receipt .r-stamp {
   position: relative;
   width: 74px;
@@ -838,6 +839,55 @@ input:focus, select:focus {
 }
 
 
-.r-verify{margin:8px 0;text-align:center}
+.r-verify{display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin:8px 0}
 .r-verify canvas{width:56px;height:56px;image-rendering:pixelated}
-.r-verify-cap{font-size:8px;color:#666;margin-top:2px}
+.r-verify-cap{font-size:8px;color:#666}
+
+
+/* ---- bill verify screen ---- */
+.verify-body{width:100%;display:flex;flex-direction:column;gap:8px;padding-bottom:8px}
+.verify-cam{width:100%;max-height:46vh;border-radius:10px;background:#000;object-fit:cover}
+.verify-result{border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45;border:1px solid}
+.verify-result.v-good{background:#e8f7ec;border-color:#2e9e56;color:#14522c}
+.verify-result.v-bad{background:#fdeaec;border-color:#d64545;color:#7a1414}
+.verify-result.v-warn{background:#fdf6e0;border-color:#d9a62e;color:#6b4d08}
+.verify-manual{display:flex;gap:8px}
+.verify-manual input{flex:1;min-width:0}
+.pm-verify{margin:8px 0}
+
+/* udhaar aging chip on customer rows */
+.age-chip{font-size:10px;font-weight:700;padding:1px 6px;border-radius:8px;white-space:nowrap}
+.age-chip.ok{background:#e8f7ec;color:#14522c}
+.age-chip.warn{background:#fdf6e0;color:#8a5a10}
+.age-chip.bad{background:#fdeaec;color:#a31212}
+
+/* backup reminder strip */
+.backup-banner{display:flex;align-items:center;gap:8px;background:#fdf6e0;border:1px solid #e6c464;border-radius:10px;padding:8px 10px;margin-bottom:10px;font-size:12px}
+.backup-msg{flex:1;color:#6b4d08;line-height:1.3}
+.backup-x{border:none;background:none;font-size:20px;line-height:1;color:var(--muted);cursor:pointer;padding:0 2px}
+
+/* voided bill rows — kept visible for audit, struck through */
+.bill-row.voided{opacity:.55}
+.bill-row.voided .a{text-decoration:line-through}
+.void-tag{font-size:9px;font-weight:700;color:#fff;background:#c0392b;border-radius:6px;padding:1px 5px;vertical-align:1px}
+
+.receipt .r-void{color:#c0392b;font-weight:700;text-align:center;font-size:15px;letter-spacing:1px;margin:4px 0;border:1.5px dashed #c0392b;border-radius:6px;padding:2px 0}
+
+/* update-available prompt */
+.update-toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;background:#1b7a3d;color:#fff;border:none;border-radius:20px;padding:9px 18px;font-size:13px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:pointer}
+
+/* ---- print-only 80mm roll receipt ---- */
+#printSlip{display:none}
+@media print{
+  body > *:not(#printSlip){display:none !important}
+  #printSlip{display:block;width:72mm;margin:0;padding:0;font-family:"Courier New",monospace;font-size:11px;line-height:1.35;color:#000}
+  @page{size:80mm auto;margin:2mm}
+}
+.ps-shop{font-weight:700;text-align:center;font-size:14px}
+.ps-sub{text-align:center;font-size:10px}
+.ps-item{font-weight:700}
+.ps-row{display:flex;justify-content:space-between;gap:6px}
+.ps-total{font-weight:700;font-size:13px;border-top:1px dashed #000;border-bottom:1px dashed #000;padding:2px 0}
+.ps-dash{text-align:center;letter-spacing:-1px}
+.ps-qr{display:block;margin:6px auto 0;width:22mm;height:22mm;image-rendering:pixelated}
+.ps-void{color:#c0392b;font-weight:700;text-align:center;border:1.5px dashed #c0392b;border-radius:4px;margin:3px 0}
