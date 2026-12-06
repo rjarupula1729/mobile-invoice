@@ -2668,7 +2668,6 @@ function openScan() {
 }
 
 function wireScanBill() {
-  $('scanBillBtn').addEventListener('click', openScan);
   $('scanHdrBtn').addEventListener('click', openScan);
   const closeScan = () => { stopScanCam(); $('scanModal').classList.add('hidden'); };
   $('scanClose').addEventListener('click', closeScan);

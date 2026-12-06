@@ -864,7 +864,6 @@ input:focus, select:focus {
 .pm-verify{margin:8px 0}
 
 /* ---- scan-a-bill (OCR import) ---- */
-.scan-btn{margin-top:8px}
 .scan-shoot{display:block;text-align:center}
 #scanProg{width:100%;height:8px;accent-color:var(--green)}
 .scan-row{display:grid;grid-template-columns:1fr 56px 64px 64px 26px;gap:4px;margin-bottom:6px;align-items:center}
