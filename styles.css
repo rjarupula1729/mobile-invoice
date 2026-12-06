@@ -88,6 +88,8 @@ html, body {
   transform: none;
 }
 
+.hdr-left { left: 8px; right: auto; }
+
 .profile-menu {
   position: fixed; /* fixed, not absolute — iOS Safari mishandles absolute
                     dropdowns inside the sticky header */
