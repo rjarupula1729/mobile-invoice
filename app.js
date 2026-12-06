@@ -2401,11 +2401,12 @@ function matchItemName(raw) {
   return bestS <= 0.34 ? best : null;
 }
 
-const OCR_SKIP = /total|amount|sub\s?total|grand|bill|invoice|receipt|voucher|date|time|cash|change|thank|visit|phone|mobile|gst|tax|qty|rate|item|particular|description|price|balance|paid|due|discount|address|name\s*:|sir\b|madam/i;
+const OCR_SKIP = /\b(total|amount|subtotal|grand|invoice|receipt|voucher|date|time|cash|change|thanks?|visit|phone|mobile|gst|tax|qty|rate|items?|particulars?|descriptions?|price|balance|paid|due|discount|address|sir|madam|bill)\b/i;
 
-// one OCR'd line → {name, qty, unit, rate}; null for headers/totals/junk
+// one OCR'd line → {name, qty, unit, rate}; null only for headers/totals/junk
 function parseOcrLine(line) {
   const s = String(line).replace(/[₹$]/g, ' ').replace(/\b(?:rs|inr)\.?\b/gi, ' ')
+    .replace(/([a-zA-Z])(\d)/g, '$1 $2').replace(/(\d)([a-zA-Z])/g, '$1 $2') // split "Tomato2kg"
     .replace(/[|_~`*;:"']/g, ' ').replace(/\s+/g, ' ').trim();
   if (s.length < 3 || OCR_SKIP.test(s)) return null;
   const nums = [], words = [];
@@ -2417,9 +2418,15 @@ function parseOcrLine(line) {
     const x = t.match(/^(\d+(?:\.\d+)?)[x×](\d+(?:\.\d+)?)$/i); // "2x40" = qty x rate
     if (x) { nums.push(+x[1], +x[2]); return; }
     if (/^[\d.,/]+$/.test(t)) { const f = +t.replace(/,/g, ''); if (f) nums.push(f); return; }
+    if (/^[x×]$/.test(t)) return; // leftover multiplier sign
     words.push(t);
   });
-  if (!words.length || !nums.length) return null;
+  if (!words.length) return null;                    // numbers-only line — no item
+  const name = words.join(' ');
+  const known = matchItemName(name), key = (known || name).toLowerCase();
+  if (!nums.length) {                                // name found, numbers lost — keep the row, user fills in
+    return { name: known || name, qty: '', unit: unit || (vegRates[key] || {}).unit || 'kg', rate: '' };
+  }
   let qty = 1, rate;
   if (nums.length >= 3) {
     qty = nums[nums.length - 3] || 1;
@@ -2430,8 +2437,6 @@ function parseOcrLine(line) {
     qty = nums[0] || 1;
     rate = nums[1] / qty;                   // qty · line amount
   } else rate = nums[0];
-  const name = words.join(' ');
-  const known = matchItemName(name), key = (known || name).toLowerCase();
   if (!unit && vegRates[key] && vegRates[key].unit) unit = vegRates[key].unit;
   return { name: known || name, qty: +(+qty).toFixed(3) || 1, unit: unit || 'kg', rate: +(+rate).toFixed(2) || 0 };
 }
