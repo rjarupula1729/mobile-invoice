@@ -2447,9 +2447,36 @@ function parseOcrBill(text) {
   });
 }
 
+// downscale + grayscale + contrast-stretch — 12MP photos are slow and muddy for OCR
+async function prepImage(src) {
+  const bmp = src instanceof HTMLCanvasElement ? src : await createImageBitmap(src);
+  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const cw = Math.max(1, Math.round(bmp.width * scale)), ch = Math.max(1, Math.round(bmp.height * scale));
+  const cv = document.createElement('canvas');
+  cv.width = cw; cv.height = ch;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0, cw, ch);
+  const d = g.getImageData(0, 0, cw, ch), p = d.data;
+  const n = cw * ch, gray = new Uint8Array(n);
+  let lo = 255, hi = 0;
+  for (let i = 0; i < n; i++) {
+    const v = (p[i * 4] * 299 + p[i * 4 + 1] * 587 + p[i * 4 + 2] * 114) / 1000;
+    gray[i] = v;
+    if (v < lo) lo = v; if (v > hi) hi = v;
+  }
+  const span = Math.max(1, hi - lo);
+  for (let i = 0; i < n; i++) {
+    const v = Math.round(((gray[i] - lo) / span) * 255);
+    p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v;
+  }
+  g.putImageData(d, 0, 0);
+  return cv;
+}
+
 // run tesseract fully from local files — worker, wasm core, eng data are all SW-cached
 async function ocrBillImage(file) {
   if (typeof Tesseract === 'undefined') throw new Error('OCR lib missing');
+  const img = await prepImage(file);
   const worker = await Tesseract.createWorker('eng', 1, {
     workerPath: 'tesseract-worker.min.js',
     corePath: 'tesseract-core.wasm.js',
@@ -2464,7 +2491,8 @@ async function ocrBillImage(file) {
     }
   });
   try {
-    const { data } = await worker.recognize(file);
+    await worker.setParameters({ tessedit_pageseg_mode: '6' }); // one uniform text block
+    const { data } = await worker.recognize(img);
     return data.text || '';
   } finally { await worker.terminate(); }
 }
