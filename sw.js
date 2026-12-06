@@ -1,4 +1,4 @@
-const CACHE = 'mobile-invoice-v1.10';
+const CACHE = 'mobile-invoice-v1.11';
 const ASSETS = [
   './',
   './index.html',
@@ -9,7 +9,11 @@ const ASSETS = [
   './jspdf.umd.min.js',
   './manifest.json',
   './icon.svg',
-  './keys.json'
+  './keys.json',
+  './tesseract.min.js',
+  './tesseract-worker.min.js',
+  './tesseract-core.wasm.js',
+  './eng.traineddata.gz'
 ];
 
 self.addEventListener('install', (e) => {

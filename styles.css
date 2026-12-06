@@ -73,6 +73,7 @@ html, body {
 }
 
 .profile-btn:active { background: rgba(255, 255, 255, .3); }
+.scan-hdr { right: 50px; }
 
 .profile-menu {
   position: fixed; /* fixed, not absolute — iOS Safari mishandles absolute
@@ -861,6 +862,19 @@ input:focus, select:focus {
 .verify-manual{display:flex;gap:8px}
 .verify-manual input{flex:1;min-width:0}
 .pm-verify{margin:8px 0}
+
+/* ---- scan-a-bill (OCR import) ---- */
+.scan-btn{margin-top:8px}
+.scan-shoot{display:block;text-align:center}
+#scanProg{width:100%;height:8px;accent-color:var(--green)}
+.scan-row{display:grid;grid-template-columns:1fr 56px 64px 64px 26px;gap:4px;margin-bottom:6px;align-items:center}
+.scan-row input,.scan-row select{padding:7px 6px;border:1px solid var(--border);border-radius:8px;font-size:13px;width:100%;min-width:0;background:var(--card);color:var(--text)}
+.scan-del{border:0;background:none;color:var(--danger);font-size:18px;cursor:pointer;padding:0 2px}
+#scanCropWrap{position:relative;touch-action:none;user-select:none;margin-bottom:8px}
+#scanCropImg{display:block;width:100%;border-radius:8px;pointer-events:none}
+#scanCropBox{position:absolute;border:2px dashed var(--green);background:rgba(27,122,61,.12);border-radius:4px;pointer-events:none}
+#scanCrop .btn-row{display:flex;gap:8px}
+#scanCrop .btn-row .btn{flex:1}
 
 /* udhaar aging chip on customer rows */
 .age-chip{font-size:10px;font-weight:700;padding:1px 6px;border-radius:8px;white-space:nowrap}
