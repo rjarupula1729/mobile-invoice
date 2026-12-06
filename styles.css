@@ -73,7 +73,20 @@ html, body {
 }
 
 .profile-btn:active { background: rgba(255, 255, 255, .3); }
-.scan-hdr { right: 50px; }
+
+.hdr-actions {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 6px;
+}
+
+.hdr-actions .profile-btn {
+  position: static;
+  transform: none;
+}
 
 .profile-menu {
   position: fixed; /* fixed, not absolute — iOS Safari mishandles absolute
