@@ -19,7 +19,8 @@ const VEGETABLES = [
 const LS = {
   settings: 'ci_settings', draft: 'ci_draft', counter: 'ci_counter',
   customVeg: 'ci_custom_veg', sales: 'ci_sales', rates: 'ci_rates',
-  license: 'ci_license', hiddenVeg: 'ci_hidden_veg', auth: 'ci_auth', licUntil: 'ci_lic_until'
+  license: 'ci_license', hiddenVeg: 'ci_hidden_veg', auth: 'ci_auth', licUntil: 'ci_lic_until',
+  device: 'ci_device', shop: 'ci_shop'
 };
 
 let settings = { shopName: '', shopOwner: '', shopTagline: '', shopTagline2: '', shopAddress: '', shopPhone: '', currency: 'Rs' };
@@ -156,9 +157,32 @@ function renderSettings() {
   $('pmShop').textContent = settings.shopName || 'No shop name set';
   const lic = localStorage.getItem(LS.license);
   const until = localStorage.getItem(LS.licUntil);
-  $('pmLic').textContent = lic && lic !== 'ok'
-    ? 'Lic: ' + lic.slice(0, 4) + (until ? ' · till ' + fmtDate(until) : '')
-    : '';
+  $('pmLic').textContent = 'ShopNo: ' + shopNo() + (until ? ' · till ' + fmtDate(until) : '');
+}
+
+// one identity tag per install: issued shop serial (V0001…) + device id — shown in profile,
+// stamped inside every QR so a scanned bill tells you which shop generated it.
+// The serial is assigned at key-mint time (truly unique); the device tail keeps it
+// unique even if one key is used on several devices.
+function shopNo() {
+  const lic = localStorage.getItem(LS.license);
+  const head = localStorage.getItem(LS.shop)
+    || (lic && lic !== 'ok' ? lic.slice(0, 4).toUpperCase() : lic === 'ok' ? 'OKAY' : 'GUEST');
+  return head + '-' + deviceId();
+}
+
+// unique per-device install id — generated once, survives restarts, never backed up
+// (a restored device is a different device). 12 hex chars = ~280 trillion combos,
+// so two installs colliding is effectively impossible without a central registry.
+function deviceId() {
+  let d = localStorage.getItem(LS.device);
+  if (!d || d.length < 12) { // regenerate once if an old short id is present
+    const b = new Uint8Array(6);
+    crypto.getRandomValues(b);
+    d = [...b].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+    localStorage.setItem(LS.device, d);
+  }
+  return d;
 }
 
 function renderItems() {
@@ -2041,7 +2065,7 @@ function billQrText(d) {
   const total = Math.max(0, d.subtotal - d.discount);
   return 'MBILL - ' + (d.shopName || 'Vegetable Shop') + '\n'
     + 'Inv ' + d.no + (d.rev ? '-R' + d.rev : '') + ' - ' + d.date + (d.custName ? ' - ' + d.custName : '') + '\n'
-    + 'TOTAL ' + pdfMoney(total) + ' - Code ' + (d.verify || '');
+    + 'TOTAL ' + pdfMoney(total) + ' - Code ' + (d.verify || '') + ' - Shop ' + shopNo();
 }
 
 // stamp the shop seal left of the verify QR, bottom band on EVERY page
@@ -2069,7 +2093,7 @@ async function reportStamp(kind, summary) {
   return {
     code,
     text: 'MBILL - ' + (settings.shopName || 'Vegetable Shop') + '\n'
-      + kind + ' - ' + summary + '\nCode ' + code
+      + kind + ' - ' + summary + '\nCode ' + code + ' - Shop ' + shopNo()
   };
 }
 
@@ -2221,9 +2245,9 @@ function qrCanvas(data, px) {
 
 // parse the fixed invoice payload: MBILL - shop\nInv 12-R1 - date - cust\nTOTAL Rs X - Code XXXX-XXXX
 function parseBillQr(text) {
-  const m = String(text || '').match(/MBILL - (.*)\nInv (.+?) - (.*)\nTOTAL [^\d]*([\d.]+) - Code ([0-9A-F]{4}-[0-9A-F]{4})/i);
+  const m = String(text || '').match(/MBILL - (.*)\nInv (.+?) - (.*)\nTOTAL [^\d]*([\d.]+) - Code ([0-9A-F]{4}-[0-9A-F]{4})(?: - Shop ([0-9A-F-]+))?/i);
   if (!m) return null;
-  return { shop: m[1].trim(), no: m[2].trim(), total: +m[4], code: m[5].toUpperCase() };
+  return { shop: m[1].trim(), no: m[2].trim(), total: +m[4], code: m[5].toUpperCase(), shopNo: m[6] ? m[6].toUpperCase() : '' };
 }
 
 let verifyStream = null, verifyRaf = 0;
@@ -2295,6 +2319,7 @@ async function showVerdict(text) {
     out.classList.add('v-warn');
     out.innerHTML = '<b>Bill #' + esc(q.no) + ' is not on this device</b><br>'
       + 'QR says TOTAL ' + money(q.total) + ' · code ' + q.code + '.<br>'
+      + (q.shopNo ? 'Issued by <b>Shop ' + esc(q.shopNo) + '</b>.<br>' : '')
       + 'It may be billed on another phone — or a forged bill.';
     hint.textContent = 'Check the bill number against your sales history.';
     return;
@@ -2763,6 +2788,8 @@ async function activate() {
     if ((data.keys || []).includes(h) || sub) {
       localStorage.setItem(LS.license, h); // store the key hash — the key itself is never kept
       localStorage.setItem(LS.licUntil, sub ? sub.until : '');
+      const sn = (data.shops || {})[h];    // shop serial issued at key-mint time
+      if (sn) localStorage.setItem(LS.shop, sn); else localStorage.removeItem(LS.shop);
       init();
     } else {
       msg.textContent = 'Invalid key. Check and try again.';
@@ -2812,6 +2839,8 @@ async function licenseState() {
   try {
     const res = await fetch('keys.json', { cache: 'no-store' });
     const data = await res.json();
+    const sn = (data.shops || {})[v]; // pick up the issued shop serial when online
+    if (sn) localStorage.setItem(LS.shop, sn);
     if ((data.keys || []).includes(v)) return 'ok';
     const sub = (data.subs || []).find(s => s.h === v);
     if (sub) return todayIso() <= sub.until ? 'ok' : 'expired';

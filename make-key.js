@@ -25,12 +25,13 @@ const name = args.find(a => !a.startsWith('--') && !['--months', '--until'].incl
 if (args[0] === '--list') {
   const r = reg();
   if (!r.licenses.length) return console.log('No licenses issued yet.');
-  console.log('Vendor                Tail    Issued       Until        Status   Key');
+  console.log('Vendor                Tail    Shop    Issued       Until        Status   Key');
   r.licenses.forEach(l => {
     const st = l.revoked ? 'REVOKED' : (l.until && l.until < today() ? 'expired' : 'active');
     console.log(
       (l.vendor || '?').padEnd(22),
       l.hash.slice(0, 4).padEnd(8),
+      (l.shop || '—').padEnd(8),
       (l.issued || '').slice(0, 10).padEnd(13),
       (l.until || 'forever').padEnd(13),
       st.padEnd(9),
@@ -49,6 +50,7 @@ if (args[0] === '--revoke') {
   hit.revoked = new Date().toISOString();
   k.keys = (k.keys || []).filter(h => h !== hit.hash);
   k.subs = (k.subs || []).filter(s => s.h !== hit.hash);
+  if (k.shops) delete k.shops[hit.hash];
   save(REG_FILE, r); save(KEYS_FILE, k);
   return console.log('Revoked ' + (hit.vendor || hit.hash.slice(0, 4))
     + ' — their devices re-lock on next online check. Push keys.json.');
@@ -71,7 +73,14 @@ const key = 'VEG-'
   + crypto.randomBytes(2).toString('hex').toUpperCase();
 const hash = crypto.createHash('sha256').update(key).digest('hex');
 const r = reg(), k = keys();
-r.licenses.push({ vendor: name || '', key, hash, until, issued: new Date().toISOString() });
+
+// issue the next shop serial — assigned by the owner at mint time, so it's truly unique.
+// devices pull it from keys.json during activation and keep it forever (offline-safe).
+k.meta = k.meta || { next: 1 };
+const shop = 'V' + String(k.meta.next++).padStart(4, '0');
+(k.shops = k.shops || {})[hash] = shop;
+
+r.licenses.push({ vendor: name || '', key, hash, shop, until, issued: new Date().toISOString() });
 if (until) {
   (k.subs = k.subs || []).push({ h: hash, until });
 } else if (!(k.keys || []).includes(hash)) {
@@ -79,5 +88,6 @@ if (until) {
 }
 save(REG_FILE, r); save(KEYS_FILE, k);
 console.log('Key for ' + (name || 'buyer') + ':', key,
-  until ? '(valid till ' + until + ')' : '(no expiry)');
+  until ? '(valid till ' + until + ')' : '(no expiry)',
+  '· ShopNo ' + shop);
 console.log('Registered in licenses.json + added to keys.json — push keys.json so devices can activate.');
