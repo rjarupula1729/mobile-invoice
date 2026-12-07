@@ -381,14 +381,30 @@ input:focus, select:focus {
 
 .item-form-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto auto;
   gap: 5px;
   align-items: center;
 }
 
-.item-form-row #itemQty { width: 50px; }
+.item-form-row #itemQty { width: 46px; }
 .item-form-row #itemUnit { width: 58px; }
-.item-form-row #itemRate { width: 60px; }
+.item-form-row #itemRate { width: 56px; }
+.item-form-row #itemCost { width: 56px; }
+.profit-amt { color: var(--green); font-weight: 600; }
+
+/* ---- profit & loss report ---- */
+.pnl-dates { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; margin-bottom: 8px; }
+.pnl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.pnl-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 3px; }
+.pnl-lbl { font-size: 11px; color: var(--muted); }
+.pnl-val { font-size: 19px; font-weight: 700; }
+.pnl-sub { font-size: 10px; color: var(--muted); }
+.pnl-green { color: var(--green); }
+.pnl-exp { font-size: 19px; font-weight: 700; border: 0; border-bottom: 1px dashed var(--border); padding: 0; width: 100%; color: var(--danger); background: transparent; }
+.pnl-net { border-radius: 12px; padding: 12px 14px; text-align: center; font-size: 15px; font-weight: 700; color: #fff; }
+.pnl-net .sub { display: block; font-size: 10px; font-weight: 400; opacity: .85; }
+.pnl-net.up { background: #1b7a3d; }
+.pnl-net.down { background: #d43d2f; }
 
 
 .items-list { display: flex; flex-direction: column; }
@@ -558,6 +574,13 @@ input:focus, select:focus {
 
 .lock-app { font-weight: 700; font-size: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .lock-icon { width: 34px; height: 34px; border-radius: 8px; }
+.key-wrap { position: relative; }
+.key-wrap input { width: 100%; padding-right: 40px; }
+.key-eye {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  border: 0; background: none; color: var(--muted); cursor: pointer; padding: 4px;
+}
+.key-eye.on { color: var(--green); }
 .lock-sub { color: var(--muted); font-size: 12px; }
 
 

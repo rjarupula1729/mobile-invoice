@@ -57,6 +57,13 @@
       </details>
       <button id="verifyOpenBtn" class="btn btn-secondary pm-verify" type="button">Verify a bill</button>
       <details class="pm-details">
+        <summary>Dashboard</summary>
+        <div class="pm-fields">
+          <div id="dashStats" class="pnl-grid"></div>
+          <button id="pnlBtn" class="btn btn-secondary btn-sm" type="button">Profit &amp; Loss report</button>
+        </div>
+      </details>
+      <details class="pm-details">
         <summary>Customer Summary <span id="custSummary" class="muted"></span></summary>
         <div class="pm-fields">
           <div id="custList"></div>
@@ -170,6 +177,7 @@
               <option value="litre">litre</option>
             </select>
             <input id="itemRate" type="number" inputmode="decimal" min="0" step="any" placeholder="Rate">
+            <input id="itemCost" type="number" inputmode="decimal" min="0" step="any" placeholder="Cost" title="Your purchase cost per unit — optional, enables profit tracking">
             <button id="addItemBtn" class="btn btn-primary btn-add" type="button">Add</button>
           </div>
         </div>
@@ -364,6 +372,47 @@
     </div>
   </div>
 
+  <!-- Profit & Loss — vendor-only report: revenue, item cost, gross, expenses, net -->
+  <div id="pnlModal" class="review-modal hidden">
+    <div class="review-sheet">
+      <div class="review-head">
+        <span class="review-title">Profit &amp; Loss</span>
+        <button id="pnlClose" class="review-close" type="button" aria-label="Close">×</button>
+      </div>
+      <div class="review-body">
+        <div class="pnl-dates">
+          <input id="pnlFrom" type="date" title="From date">
+          <input id="pnlTo" type="date" title="To date">
+          <button id="pnlApply" class="btn btn-secondary btn-sm" type="button">Apply</button>
+        </div>
+        <p id="pnlNote" class="muted small center"></p>
+        <div class="pnl-grid">
+          <div class="pnl-card">
+            <span class="pnl-lbl">Total revenue</span>
+            <span id="pnlRev" class="pnl-val"></span>
+            <span class="pnl-sub">from sales</span>
+          </div>
+          <div class="pnl-card">
+            <span class="pnl-lbl">Item cost (COGS)</span>
+            <span id="pnlCogs" class="pnl-val"></span>
+            <span class="pnl-sub">billed items with cost</span>
+          </div>
+          <div class="pnl-card">
+            <span class="pnl-lbl">Gross profit</span>
+            <span id="pnlGross" class="pnl-val pnl-green"></span>
+            <span id="pnlMargin" class="pnl-sub"></span>
+          </div>
+          <div class="pnl-card">
+            <span class="pnl-lbl">Expenses</span>
+            <input id="pnlExp" class="pnl-exp" type="number" inputmode="decimal" min="0" step="any" placeholder="0.00">
+            <span class="pnl-sub">rent, transport, wages…</span>
+          </div>
+        </div>
+        <div id="pnlNet" class="pnl-net"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- print-only receipt (80mm roll) — visible only in @media print -->
   <div id="printSlip"></div>
 
@@ -381,7 +430,12 @@
     <div class="lock-card">
       <div class="lock-app"><img src="icon.svg" class="lock-icon" alt=""> Mbill</div>
       <div class="lock-sub">Enter access key to activate</div>
-      <input id="licenseKey" type="password" placeholder="VEG-XXXX-XXXX" autocomplete="off" spellcheck="false">
+      <div class="key-wrap">
+        <input id="licenseKey" type="password" placeholder="VEG + 8 letters/digits" autocomplete="off" spellcheck="false" maxlength="11">
+        <button id="keyEye" class="key-eye" type="button" title="Show key" aria-label="Show key">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
       <button id="activateBtn" class="btn btn-primary btn-full" type="button">Activate</button>
       <p id="lockMsg" class="status muted center"></p>
     </div>

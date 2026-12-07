@@ -20,7 +20,7 @@ const LS = {
   settings: 'ci_settings', draft: 'ci_draft', counter: 'ci_counter',
   customVeg: 'ci_custom_veg', sales: 'ci_sales', rates: 'ci_rates',
   license: 'ci_license', hiddenVeg: 'ci_hidden_veg', auth: 'ci_auth', licUntil: 'ci_lic_until',
-  device: 'ci_device', shop: 'ci_shop'
+  device: 'ci_device', shop: 'ci_shop', exp: 'ci_exp'
 };
 
 let settings = { shopName: '', shopOwner: '', shopTagline: '', shopTagline2: '', shopAddress: '', shopPhone: '', currency: 'Rs' };
@@ -273,15 +273,17 @@ function addItem() {
   const rate = num($('itemRate').value);
   if (!name) { setStatus('Enter an item name.', 'err'); $('itemName').focus(); return; }
   if (qty <= 0) { setStatus('Enter a quantity.', 'err'); $('itemQty').focus(); return; }
-  items.push({ name, qty, unit: $('itemUnit').value, rate });
+  const lc = name.toLowerCase();
+  const cost = num($('itemCost').value) || (vegRates[lc] || {}).cost || 0; // cost = purchase price, for profit
+  items.push({ name, qty, unit: $('itemUnit').value, rate, cost });
   // remember this price — it's the day's market rate until changed
   if (rate > 0) {
-    vegRates[name.toLowerCase()] = { rate, unit: $('itemUnit').value };
+    vegRates[lc] = { rate, unit: $('itemUnit').value, cost };
     localStorage.setItem(LS.rates, JSON.stringify(vegRates));
   }
   // auto-add new items to quick pick so they become one-tap chips
   if (addVegName(name)) buildQuickItems();
-  $('itemName').value = ''; $('itemQty').value = ''; $('itemRate').value = '';
+  $('itemName').value = ''; $('itemQty').value = ''; $('itemRate').value = ''; $('itemCost').value = '';
   $('itemName').focus();
   renderItems(); renderTotals(); saveAll();
   setStatus('', '');
@@ -312,6 +314,7 @@ function prefillRate(name) {
   if (!r) return;
   if (r.unit) $('itemUnit').value = r.unit;
   if (r.rate != null) $('itemRate').value = r.rate;
+  if (r.cost > 0) $('itemCost').value = r.cost;
 }
 
 function buildQuickItems() {
@@ -792,7 +795,8 @@ async function loadSales() {
 // latest price per item — the day's rate memory
 function rememberRates(list) {
   list.forEach(it => {
-    vegRates[it.name.trim().toLowerCase()] = { rate: it.rate, unit: it.unit };
+    const lc = it.name.trim().toLowerCase();
+    vegRates[lc] = { rate: it.rate, unit: it.unit, cost: it.cost || (vegRates[lc] || {}).cost || 0 };
   });
   localStorage.setItem(LS.rates, JSON.stringify(vegRates));
 }
@@ -806,7 +810,7 @@ function archiveCurrent() {
     time: new Date().toTimeString().slice(0, 5),
     cust: d.custName,
     phone: d.custPhone,
-    items: items.map(it => ({ name: it.name, qty: it.qty, unit: it.unit, rate: it.rate })),
+    items: items.map(it => ({ name: it.name, qty: it.qty, unit: it.unit, rate: it.rate, cost: it.cost || 0 })),
     subtotal: d.subtotal,
     discount: d.discount,
     cash: d.cash,
@@ -847,7 +851,7 @@ function updateSale(b, d) {
   Object.assign(b, {
     no: d.no,
     cust: d.custName, phone: d.custPhone,
-    items: d.items.map(it => ({ name: it.name, qty: it.qty, unit: it.unit, rate: it.rate })),
+    items: d.items.map(it => ({ name: it.name, qty: it.qty, unit: it.unit, rate: it.rate, cost: it.cost || 0 })),
     subtotal: d.subtotal, discount: d.discount, cash: d.cash,
     total: Math.max(0, d.subtotal - d.discount),
     credit: !!d.credit, settled: d.credit ? !!b.settled : false,
@@ -939,7 +943,11 @@ function todayItemSummary() {
 function renderToday() {
   const t = sales.filter(s => s.iso === todayIso() && !s.voided);
   $('todayCount').textContent = t.length + (t.length === 1 ? ' bill' : ' bills');
-  $('todayTotal').textContent = t.length ? money(t.reduce((s, b) => s + b.total, 0)) : '';
+  const tProfit = t.reduce((s, b) => s + (b.items || []).reduce((p, it) => p + it.qty * (it.rate - (it.cost || 0)), 0), 0);
+  const tHasCost = t.some(b => (b.items || []).some(it => it.cost > 0));
+  $('todayTotal').textContent = t.length
+    ? money(t.reduce((s, b) => s + b.total, 0)) + (tHasCost ? ' · profit ' + money(tProfit) : '')
+    : '';
 
   const bl = $('billsToday');
   bl.innerHTML = '';
@@ -1228,9 +1236,10 @@ function customerSummary() {
     const name = (b.cust || '').trim();
     if (!name || b.voided) return;
     const k = name.toLowerCase();
-    if (!agg[k]) agg[k] = { name, bills: 0, total: 0, due: 0, creditCount: 0, repayDays: 0, items: {}, last: '' };
+    if (!agg[k]) agg[k] = { name, bills: 0, total: 0, due: 0, creditCount: 0, repayDays: 0, items: {}, last: '', phone: '' };
     const a = agg[k];
     a.bills++;
+    if (b.phone) a.phone = b.phone;
     a.total += b.total;
     if (b.credit) {
       a.creditCount++;
@@ -1252,6 +1261,19 @@ function customerSummary() {
     });
   });
   return Object.values(agg).sort((x, y) => y.total - x.total);
+}
+
+// WhatsApp a payment reminder — straight to the customer's chat when their number is on file
+function remindDue(c) {
+  let phone = (c.phone || '').replace(/\D/g, '');
+  if (phone.length === 10) phone = '91' + phone;
+  const age = dueAge(c);
+  const msg = encodeURIComponent(
+    'Namaste ' + c.name + ', your pending balance at ' + (settings.shopName || 'our shop')
+    + ' is ' + money(c.due) + (age ? ' (pending ' + age + ' days)' : '')
+    + '. Please pay when convenient. — ' + (settings.shopOwner || settings.shopName || ''));
+  window.open(phone ? 'https://wa.me/' + phone + '?text=' + msg
+                    : 'https://wa.me/?text=' + msg, '_blank');
 }
 
 // days the customer's oldest unpaid udhaar has been outstanding
@@ -1346,7 +1368,13 @@ function renderCustomers() {
       set.type = 'button';
       set.textContent = 'Mark paid';
       set.addEventListener('click', e => { e.stopPropagation(); settleDue(c.name); });
-      dueLine.append(dl, dv, set);
+      const rem = document.createElement('button');
+      rem.className = 'btn btn-secondary btn-sm';
+      rem.type = 'button';
+      rem.textContent = 'Remind';
+      rem.title = 'WhatsApp a payment reminder' + (c.phone ? ' to ' + c.phone : '');
+      rem.addEventListener('click', e => { e.stopPropagation(); remindDue(c); });
+      dueLine.append(dl, dv, set, rem);
       det.insertBefore(dueLine, det.firstChild);
     }
     const pdfBtn = document.createElement('button');
@@ -2376,6 +2404,86 @@ async function verifyByCode(raw) {
   }
 }
 
+// dashboard snapshot cards inside the profile menu — recomputed each time the menu opens
+function renderDashboard() {
+  const t = sales.filter(s => s.iso === todayIso() && !s.voided);
+  const rev = t.reduce((s, b) => s + b.total, 0);
+  const profit = t.reduce((s, b) => s + (b.items || []).reduce((p, it) => p + it.qty * (it.rate - (it.cost || 0)), 0), 0);
+  const hasCost = t.some(b => (b.items || []).some(it => it.cost > 0));
+  const cs = customerSummary();
+  const due = cs.reduce((s, c) => s + c.due, 0);
+  const dueN = cs.filter(c => c.due > 0).length;
+  const monthRev = sales.filter(b => !b.voided && b.iso.slice(0, 7) === todayIso().slice(0, 7))
+    .reduce((s, b) => s + b.total, 0);
+  const cell = (lbl, val, sub, cls) =>
+    '<div class="pnl-card"><span class="pnl-lbl">' + lbl + '</span>'
+    + '<span class="pnl-val ' + (cls || '') + '">' + val + '</span>'
+    + '<span class="pnl-sub">' + sub + '</span></div>';
+  $('dashStats').innerHTML =
+    cell('Today\'s sales', money(rev), t.length + (t.length === 1 ? ' bill' : ' bills'))
+    + cell('Today\'s profit', hasCost ? money(profit) : '—', hasCost ? 'from item costs' : 'set item cost to see', 'pnl-green')
+    + cell('Udhaar pending', money(due), dueN ? dueN + (dueN === 1 ? ' customer' : ' customers') : 'all settled', due ? 'due-amt' : '')
+    + cell('This month', money(monthRev), 'revenue so far');
+}
+
+/* ---------- profit & loss report (vendor-only — never on customer documents) ---------- */
+
+// per-day shop expenses: rent, transport, wages — {date: amount}
+function expMap() {
+  try { return JSON.parse(localStorage.getItem(LS.exp)) || {}; } catch (e) { return {}; }
+}
+
+function pnlCalc() {
+  const from = $('pnlFrom').value || todayIso();
+  const to = $('pnlTo').value || from;
+  let rev = 0, cogs = 0, missing = 0;
+  sales.forEach(b => {
+    if (b.voided || b.iso < from || b.iso > to) return;
+    rev += b.total;
+    (b.items || []).forEach(it => {
+      if (it.cost > 0) cogs += it.qty * it.cost; else missing++;
+    });
+  });
+  const exp = expMap();
+  let expSum = 0;
+  for (const d in exp) if (d >= from && d <= to) expSum += exp[d];
+  const single = from === to;
+  $('pnlExp').value = single ? (exp[from] || '') : expSum.toFixed(2);
+  $('pnlExp').disabled = !single;
+  const gross = rev - cogs;
+  $('pnlRev').textContent = money(rev);
+  $('pnlCogs').textContent = money(cogs);
+  $('pnlGross').textContent = money(gross);
+  $('pnlMargin').textContent = rev ? 'margin ' + Math.round(gross / rev * 100) + '%' : 'no sales in range';
+  $('pnlNote').textContent = missing
+    ? missing + ' billed item' + (missing === 1 ? ' has' : 's have') + ' no cost — profit is partial'
+    : (single ? 'Showing today\'s report' : fmtDate(from) + ' → ' + fmtDate(to) + ' · expenses set per single day');
+  const net = gross - expSum;
+  const el = $('pnlNet');
+  el.className = 'pnl-net ' + (net >= 0 ? 'up' : 'down');
+  el.innerHTML = (net >= 0 ? 'NET PROFIT ' : 'NET LOSS ') + money(Math.abs(net))
+    + '<span class="sub">gross profit − expenses</span>';
+}
+
+function wirePnl() {
+  $('pnlBtn').addEventListener('click', () => {
+    $('pnlFrom').value = todayIso();
+    $('pnlTo').value = todayIso();
+    pnlCalc();
+    $('pnlModal').classList.remove('hidden');
+  });
+  $('pnlApply').addEventListener('click', pnlCalc);
+  $('pnlClose').addEventListener('click', () => $('pnlModal').classList.add('hidden'));
+  $('pnlModal').addEventListener('click', e => { if (e.target === $('pnlModal')) $('pnlModal').classList.add('hidden'); });
+  $('pnlExp').addEventListener('change', () => {
+    if ($('pnlFrom').value !== $('pnlTo').value) return;
+    const m = expMap(), v = num($('pnlExp').value);
+    if (v > 0) m[$('pnlFrom').value] = v; else delete m[$('pnlFrom').value];
+    localStorage.setItem(LS.exp, JSON.stringify(m));
+    pnlCalc();
+  });
+}
+
 /* ---------- bill photo → items (OCR import) ---------- */
 
 // levenshtein distance — used to snap mis-read names to known items
@@ -2754,8 +2862,10 @@ function wireScanBill() {
       .filter(r => r.name && r.qty > 0);
     if (!added.length) { toast('Nothing to add — each row needs a name and qty.'); return; }
     added.forEach(r => {
+      const lc = r.name.toLowerCase();
+      r.cost = (vegRates[lc] || {}).cost || 0; // attach learned purchase cost for profit tracking
       items.push(r);
-      if (r.rate > 0) vegRates[r.name.toLowerCase()] = { rate: r.rate, unit: r.unit };
+      if (r.rate > 0) vegRates[lc] = { rate: r.rate, unit: r.unit, cost: r.cost };
       addVegName(r.name);
     });
     localStorage.setItem(LS.rates, JSON.stringify(vegRates));
@@ -2856,8 +2966,14 @@ async function init() {
   // live-format the key field — dashes insert themselves as the user types
   $('licenseKey').addEventListener('input', () => {
     const el = $('licenseKey');
-    const f = normLicenseKey(el.value);
+    const f = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11); // alphanumerics only — dashes are added internally
     if (el.value !== f) el.value = f;
+  });
+  $('keyEye').addEventListener('click', () => {
+    const k = $('licenseKey'), on = k.type === 'password';
+    k.type = on ? 'text' : 'password';
+    $('keyEye').classList.toggle('on', on);
+    $('keyEye').title = on ? 'Hide key' : 'Show key';
   });
   const lic = await licenseState();
   if (lic === 'expired') {
@@ -2965,6 +3081,7 @@ async function init() {
   $('histMonth').addEventListener('change', renderHistSummary);
   $('histReportBtn').addEventListener('click', monthReport);
   $('histCsvBtn').addEventListener('click', monthCsv);
+  wirePnl();
   $('rateCardBtn').addEventListener('click', rateCard);
   $('rateAddBtn').addEventListener('click', addRate);
   $('rateNew').addEventListener('keydown', e => { if (e.key === 'Enter') addRate(); });
@@ -3016,6 +3133,7 @@ async function init() {
   $('profileBtn').addEventListener('click', e => {
     e.stopPropagation();
     $('profileMenu').classList.toggle('hidden');
+    if (!$('profileMenu').classList.contains('hidden')) renderDashboard();
   });
   document.addEventListener('click', e => {
     if (!e.target.closest('#profileMenu')) $('profileMenu').classList.add('hidden');
