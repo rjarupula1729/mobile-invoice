@@ -54,9 +54,9 @@ function buildPdf(d) {
     text('CASH MEMO', W / 2, y, { align: 'center' });
     font('normal', 8.5);
     if (d.shopOwner) text('Prop: ' + d.shopOwner, W - M, y, { align: 'right' });
+    if (d.shopGst) text('GST: ' + d.shopGst, M, y, { align: 'left' });
     y += 4.2;
     if (d.shopPhone) { text('Cell: ' + d.shopPhone, W - M, y, { align: 'right' }); y += 1.6; }
-    if (d.shopGst) { text('GST: ' + d.shopGst, W - M, y + 1.6, { align: 'right' }); }
     font('bold', 16);
     doc.splitTextToSize(d.shopName.toUpperCase(), inner).forEach(l => {
       text(l, W / 2, y, { align: 'center' }); y += 6.5;
